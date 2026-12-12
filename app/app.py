@@ -1,0 +1,167 @@
+"""Kasane（重）のアプリ本体。自分のウィンドウ（Edge WebView2）で開く。
+pythonw.exe で起動すると黒いウィンドウは出ない。"""
+import ctypes
+import json
+import os
+import sys
+import threading
+import urllib.request
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(BASE)   # 一番上のフォルダ（data・.venv・配る用の Kasane.exe・python はここ）
+DATA = os.path.join(ROOT, 'data')
+ICON = os.path.join(BASE, 'static', 'icon.ico')
+WIN_STATE = os.path.join(DATA, 'window.json')
+from make_shortcut import APP_ID  # noqa: E402
+os.makedirs(DATA, exist_ok=True)
+
+# pythonw では print やエラーの出し先がないので、ログに書く
+if sys.stdout is None or sys.stderr is None:
+    _log = open(os.path.join(DATA, 'app.log'), 'a', encoding='utf-8', buffering=1)
+    sys.stdout = sys.stderr = _log
+
+import webview  # noqa: E402
+
+import server  # noqa: E402
+
+
+def message(text):
+    ctypes.windll.user32.MessageBoxW(None, text, 'Kasane', 0x40)
+
+
+def ask_running_app_to_focus():
+    req = urllib.request.Request(server.URL + 'api/focus', data=b'{}', method='POST',
+                                 headers={'X-MP': '1', 'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=3):
+            return True
+    except Exception:
+        return False
+
+
+def load_state():
+    try:
+        with open(WIN_STATE, encoding='utf-8') as f:
+            st = json.load(f)
+        # 画面の外に出ていたら使わない
+        u = ctypes.windll.user32
+        sw, sh, vx, vy = u.GetSystemMetrics(78), u.GetSystemMetrics(79), u.GetSystemMetrics(76), u.GetSystemMetrics(77)
+        if not (vx - 100 <= st['x'] < vx + sw - 100 and vy - 10 <= st['y'] < vy + sh - 100):
+            st.pop('x'), st.pop('y')
+        return st
+    except Exception:
+        return {}
+
+
+def save_state(win):
+    try:
+        st = {'width': win.width, 'height': win.height, 'x': win.x, 'y': win.y}
+        if st['width'] > 300 and st['height'] > 200 and st['x'] > -10000:
+            with open(WIN_STATE, 'w', encoding='utf-8') as f:
+                json.dump(st, f)
+    except Exception:
+        pass
+
+
+def on_ui_thread(win, fn):
+    from System import Action
+    if win.native is not None:
+        win.native.Invoke(Action(fn))
+
+
+def setup_window(win):
+    """ウィンドウが出たあと：アイコンを付けて、タイトルバーを暗くする"""
+    def apply():
+        from System.Drawing import Icon
+        win.native.Icon = Icon(ICON)
+        hwnd = ctypes.c_void_p(win.native.Handle.ToInt64())
+        for attr, value in ((20, 1), (35, 0x00221B19)):   # 暗いタイトルバー・色（#191b22、BGR の順）
+            v = ctypes.c_int(value)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
+    try:
+        on_ui_thread(win, apply)
+    except Exception as e:
+        print('アイコンを付けられませんでした:', e)
+
+
+def focus(win):
+    def apply():
+        from System.Windows.Forms import FormWindowState
+        form = win.native
+        if form.WindowState == FormWindowState.Minimized:
+            form.WindowState = FormWindowState.Normal
+        form.Activate()
+        form.TopMost = True   # 前に出すための小技
+        form.TopMost = False
+    try:
+        on_ui_thread(win, apply)
+    except Exception as e:
+        print('前に出せませんでした:', e)
+
+
+def portable_shortcut():
+    """配る用の ZIP（Python ごと入り）で初めて開いたとき・フォルダを動かしたとき：ショートカットを作る（作り直す）"""
+    if not os.path.isfile(os.path.join(ROOT, 'Kasane.exe')):
+        return
+    flag = os.path.join(DATA, 'shortcut.txt')
+    try:
+        with open(flag, encoding='utf-8') as f:
+            if f.read().strip() == ROOT:
+                return
+    except OSError:
+        pass
+
+    def run():
+        try:
+            import make_shortcut
+            make_shortcut.main()
+            with open(flag, 'w', encoding='utf-8') as f:
+                f.write(ROOT)
+        except Exception as e:
+            print('ショートカットを作れませんでした:', e)
+    threading.Thread(target=run, daemon=True).start()
+
+
+def pick_folder(win):
+    kind = getattr(getattr(webview, 'FileDialog', None), 'FOLDER', None) or webview.FOLDER_DIALOG
+    r = win.create_file_dialog(kind)
+    if not r:
+        return None
+    return os.path.normpath(r[0] if isinstance(r, (list, tuple)) else r)
+
+
+def main():
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)   # タスクバーで Python と別のアプリに
+    except Exception:
+        pass
+    httpd = server.create_server()
+    if httpd is None:
+        if not ask_running_app_to_focus():
+            message(f'ポート {server.PORT} をほかのソフトが使っているため起動できません。'
+                    f'（data フォルダの port.json を消すと 8785 に戻ります）')
+        return
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    portable_shortcut()
+
+    st = load_state()
+    win = webview.create_window(
+        'Kasane', server.URL,
+        width=st.get('width', 1280), height=st.get('height', 820),
+        x=st.get('x'), y=st.get('y'), min_size=(820, 520),
+        background_color='#121318', text_select=False)
+    server.hooks['pick_folder'] = lambda: pick_folder(win)
+    server.hooks['focus'] = lambda: focus(win)
+    win.events.shown += lambda: setup_window(win)
+    win.events.closing += lambda: save_state(win)
+    webview.start(gui='edgechromium', private_mode=False, storage_path=os.path.join(DATA, 'webview'))
+    httpd.shutdown()
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        message('起動できませんでした。\n' + os.path.join(DATA, 'app.log') + ' を見てください。')

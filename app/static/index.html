@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kasane</title>
+<link rel="icon" href="/static/icon.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><img src="/static/icon.png" alt=""><span>Kasane</span></div>
+    <nav id="nav">
+      <button data-v="timeline">タイムライン<span class="n" id="nAll"></span></button>
+      <button data-v="photos">写真<span class="n" id="nPhoto"></span></button>
+      <button data-v="videos">動画<span class="n" id="nVideo"></span></button>
+      <button data-v="fav">お気に入り<span class="n" id="nFav"></span></button>
+      <button data-v="folders">フォルダ</button>
+      <button data-v="dups">同じファイル</button>
+    </nav>
+    <div class="side-sec" id="labelHead" hidden>ラベル</div>
+    <nav id="labelNav"></nav>
+    <div class="side-foot">
+      <div id="scanStatus" class="scan-status"></div>
+      <button id="btnSettings" class="ghost">⚙ 設定</button>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="top">
+      <button id="btnBack" class="ghost" hidden title="戻る">‹</button>
+      <div class="ttl"><b id="viewTitle">タイムライン</b><small id="viewSub"></small></div>
+      <span class="sp"></span>
+      <input id="search" type="search" placeholder="探す（名前・2024-05・label:旅行・★4・動画 など）" autocomplete="off">
+      <select id="groupBy" title="まとめ方"><option value="day">日ごと</option><option value="month">月ごと</option><option value="year">年ごと</option></select>
+      <button id="btnSort" class="ghost" title="並び順">新しい順</button>
+      <input id="zoom" type="range" min="90" max="340" value="170" title="大きさ">
+    </header>
+    <div class="selbar" id="selbar" hidden>
+      <b id="selCount"></b>
+      <button data-sa="fav">♥ お気に入り</button>
+      <button data-sa="rate">★ 評価</button>
+      <button data-sa="label">ラベル</button>
+      <button data-sa="reveal">エクスプローラーで表示</button>
+      <button data-sa="trash" class="danger">ごみ箱へ</button>
+      <span class="sp"></span>
+      <button data-sa="all" class="ghost">全部選ぶ</button>
+      <button data-sa="clear" class="ghost">選ぶのをやめる</button>
+    </div>
+    <div id="content" class="content"></div>
+  </main>
+</div>
+
+<div id="viewer" class="viewer" hidden>
+  <div class="v-top">
+    <button data-va="close" title="閉じる（Esc）">✕</button>
+    <div class="v-ttl"><b id="vName"></b><small id="vDate"></small></div>
+    <span class="sp"></span>
+    <span class="v-stars" id="vStars"></span>
+    <button data-va="fav" id="vFav" title="お気に入り（F）">♡</button>
+    <button data-va="slide" id="vSlide" title="スライドショー（スペース）">▶ スライドショー</button>
+    <button data-va="info" title="情報（I）">ⓘ</button>
+    <button data-va="more" title="ほかの操作">⋯</button>
+  </div>
+  <div class="v-stage" id="vStage"></div>
+  <button class="v-nav prev" data-va="prev" title="前（←）">‹</button>
+  <button class="v-nav next" data-va="next" title="次（→）">›</button>
+  <aside class="v-info" id="vInfo" hidden></aside>
+</div>
+
+<div id="settings" class="modal" hidden>
+  <div class="dlg wide">
+    <h2>設定</h2>
+    <h3>読み込むフォルダ</h3>
+    <p class="muted">写真・動画の入っているフォルダを選びます。中のフォルダも全部読み込みます。ファイルを動かしたり書き換えたりはしません。</p>
+    <div id="folderList" class="folder-list"></div>
+    <div class="row"><button id="btnAddFolder" class="primary">＋ フォルダを足す</button><input id="folderPath" placeholder="または場所を入れる（C:\Users\…\Pictures）" hidden><button id="btnAddPath" hidden>足す</button><span class="sp"></span><button id="btnRescan">読み込み直す</button></div>
+    <h3>このアプリについて</h3>
+    <p class="muted">Kasane（重）<span id="verText"></span> — 写真・動画をこの PC の中だけで整理します。★・お気に入り・ラベルは Kasane の中に覚え、元のファイルには書きません。</p>
+    <div class="row end"><button id="btnSetClose" class="primary">閉じる</button></div>
+  </div>
+</div>
+
+<div id="ask" class="modal" hidden>
+  <div class="dlg">
+    <p id="askText"></p>
+    <input id="askInput" hidden autocomplete="off">
+    <datalist id="askList"></datalist>
+    <div class="row end"><button id="askNo">やめる</button><button id="askYes" class="primary">OK</button></div>
+  </div>
+</div>
+<div id="menu" class="menu" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
