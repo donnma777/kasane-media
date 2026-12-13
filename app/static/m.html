@@ -75,6 +75,9 @@ body.selecting main { padding-bottom: 70px; }
 #pinDlg .go { background: var(--accent); color: #fff; }
 .grid .c .s { position: absolute; right: 4px; top: 3px; font-size: 12px; text-shadow: 0 0 3px #000; }
 #btnLock.open { background: #ff6b8a33; }
+.tabs button.only { flex: none; padding: 6px 10px; border: 1px solid #ff6b8a66; }
+.tabs button.only.on { background: #ff6b8a44; color: var(--text); }
+body.only header { box-shadow: inset 0 -2px 0 #ff6b8a88; }
 .allsave { display: flex; justify-content: flex-end; padding: 8px 12px 4px; }
 </style>
 </head>
@@ -83,7 +86,7 @@ body.selecting main { padding-bottom: 70px; }
   <button id="back" hidden>‹</button>
   <img src="/static/icon.png" alt="" id="logo">
   <span class="tt" id="title">Kasane</span>
-  <div class="tabs" id="tabs"><button data-tab="photos" class="on">写真</button><button data-tab="albums" id="tabAlb">アルバム</button><button data-tab="dirs">フォルダ</button><button data-tab="sec" id="tabSec" hidden>隠し</button></div>
+  <div class="tabs" id="tabs"><button data-tab="photos" class="on">写真</button><button data-tab="albums" id="tabAlb">アルバム</button><button data-tab="dirs">フォルダ</button><button id="tabSec" class="only" hidden title="隠したものだけ出す・全部に戻す">🔒だけ</button></div>
   <div id="tools"><button class="hb" id="btnLock" hidden title="隠したものを開く">🔒</button><button class="hb" id="btnUp" hidden title="スマホから送る">＋</button><button class="hb" id="btnSel" hidden>選ぶ</button></div>
 </header>
 <input type="file" id="upFile" accept="image/*,video/*" multiple hidden>
@@ -109,7 +112,7 @@ const K0 = 'k=' + encodeURIComponent(KEY);
 // 隠したものを開いている間の合言葉（タブを閉じれば消える）
 let U = sessionStorage.getItem('kasane.u') || '';
 const K = { toString: () => K0 + (U ? '&u=' + encodeURIComponent(U) : '') };
-const S = { privok: false, unlocked: false, all: [], byId: new Map(), albums: [], tab: 'photos', album: null, dir: '', list: [], i: -1, download: false, upload: false, sel: null };
+const S = { only: false, privok: false, unlocked: false, all: [], byId: new Map(), albums: [], tab: 'photos', album: null, dir: '', list: [], i: -1, download: false, upload: false, sel: null };
 const tu = m => `/m/thumb/${m.id}?${K}&v=${m.mtime}_${m.rot}`;
 const pu = m => `/m/preview/${m.id}?${K}&v=${m.mtime}_${m.rot}`;
 const fu = (m, dl) => `/m/file/${m.id}?${K}${dl ? '&dl=1' : ''}`;
@@ -134,7 +137,7 @@ async function load(keep) {
   $('#btnLock').hidden = !S.privok; $('#btnLock').textContent = S.unlocked ? '🔓' : '🔒'; $('#btnLock').classList.toggle('open', S.unlocked);
   $('#btnLock').title = S.unlocked ? '隠したものを閉じる' : '隠したものを開く';
   $('#tabSec').hidden = !S.unlocked;
-  if (S.tab === 'sec' && !S.unlocked) S.tab = 'photos';
+  if (!S.unlocked) S.only = false;
   $('#tabAlb').hidden = !S.albums.length;
   if (S.tab === 'albums' && !S.albums.length) S.tab = 'photos';
   if (S.album && !S.albums.some(a => a.id === S.album)) S.album = null;
@@ -142,11 +145,13 @@ async function load(keep) {
   show(keep);
 }
 
+// 出すもの：「🔒だけ」のときは隠したものだけ
+const pool = () => S.only ? S.all.filter(m => m.sec) : S.all;
 // フォルダ：いまの場所のすぐ下のフォルダ（中の件数・表紙）と、ここにじかに入っているもの
 function folderView() {
   const p = S.dir, pre = p ? p + '/' : '';
   const subs = new Map();
-  for (const m of S.all) {
+  for (const m of pool()) {
     if (p && m.dir !== p && !m.dir.startsWith(pre)) continue;
     if (m.dir === p) continue;
     const name = m.dir.slice(pre.length).split('/')[0];
@@ -156,8 +161,8 @@ function folderView() {
   const parts = p ? p.split('/') : [];
   const crumbs = `<div class="crumbs"><a data-dir="">フォルダ</a>${parts.map((x, i) => ` › <a data-dir="${esc(parts.slice(0, i + 1).join('/'))}">${esc(x)}</a>`).join('')}</div>`;
   const tiles = subs.size ? `<div class="dirs">${[...subs].sort((a, b) => a[0].localeCompare(b[0], 'ja', { numeric: true })).map(([name, s]) =>
-    `<a class="d" data-dir="${esc(pre + name)}"><span class="cv"><img loading="lazy" src="${tu(s.cv)}" alt=""></span><div><b>${esc(name)}</b><small>${s.n}件</small></div></a>`).join('')}</div>` : '';
-  const here = S.all.filter(m => m.dir === p);
+    `<a class="d" data-dir="${esc(pre + name)}"><span class="cv"><img loading="lazy" src="${tu(s.cv)}" alt="" onerror="this.remove()"></span><div><b>${esc(name)}</b><small>${s.n}件</small></div></a>`).join('')}</div>` : '';
+  const here = pool().filter(m => m.dir === p);
   return crumbs + tiles + (here.length || !subs.size ? grid(here, false) : (S.list = [], ''));
 }
 
@@ -185,27 +190,27 @@ function fill(el) {
 }
 function show(keep) {
   const main = $('#main'), y = scrollY;
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  document.querySelectorAll('#tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  $('#tabSec').classList.toggle('on', S.only); document.body.classList.toggle('only', S.only);
+  const ok = S.only ? (m => m && m.sec) : Boolean;
   const deep = !!S.album || S.tab === 'dirs' && !!S.dir;
   $('#back').hidden = !deep; $('#logo').hidden = deep;
   if (S.album) {
     const a = S.albums.find(x => x.id === S.album);
     $('#title').textContent = a.name;
-    const list = a.items.map(id => S.byId.get(id)).filter(Boolean);
+    const list = a.items.map(id => S.byId.get(id)).filter(ok);
     main.innerHTML = (S.download && list.length ? `<div class="allsave"><button id="albSave">全部保存（ZIP・${list.length}件）</button></div>` : '') + grid(list, false);
-  } else if (S.tab === 'sec') {
-    $('#title').textContent = '隠したもの';
-    main.innerHTML = grid(S.all.filter(m => m.sec), true);
   } else if (S.tab === 'dirs') {
     $('#title').textContent = S.dir ? S.dir.split('/').pop() : 'フォルダ';
     main.innerHTML = folderView();
   } else if (S.tab === 'albums') {
     $('#title').textContent = 'アルバム';
-    main.innerHTML = `<div class="albums">${S.albums.map(a => { const cv = S.byId.get(a.cover) || S.byId.get(a.items[0]);
-      return `<div class="a" data-album="${a.id}"><div class="cv">${cv ? `<img loading="lazy" src="${tu(cv)}" alt="">` : ''}</div><b>${esc(a.name)}</b><small>${a.items.length}件</small></div>`; }).join('')}</div>`;
+    const als = S.albums.map(a => ({ ...a, its: a.items.filter(id => ok(S.byId.get(id))) })).filter(a => !S.only || a.its.length);
+    main.innerHTML = als.length ? `<div class="albums">${als.map(a => { const cv = ok(S.byId.get(a.cover)) ? S.byId.get(a.cover) : S.byId.get(a.its[0]);
+      return `<div class="a" data-album="${a.id}"><div class="cv">${cv ? `<img loading="lazy" src="${tu(cv)}" alt="">` : ''}</div><b>${esc(a.name)}</b><small>${a.its.length}件</small></div>`; }).join('')}</div>` : '<p class="msg">隠したものが入ったアルバムはありません。</p>';
   } else {
-    $('#title').textContent = 'Kasane';
-    main.innerHTML = grid(S.all, true);
+    $('#title').textContent = S.only ? '隠したもの' : 'Kasane';
+    main.innerHTML = grid(pool(), true);
   }
   io?.disconnect();
   io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) fill(e.target); }), { rootMargin: '800px 0px' });
@@ -213,6 +218,7 @@ function show(keep) {
   scrollTo(0, keep ? y : 0);
   if (S.sel) selPaint();
 }
+$('#tabSec').onclick = () => { S.only = !S.only; S.album = null; S.dir = ''; show(); };
 $('#tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { S.tab = b.dataset.tab; S.album = null; S.dir = ''; show(); } };
 $('#back').onclick = () => {
   if (S.album) S.album = null;
@@ -220,7 +226,7 @@ $('#back').onclick = () => {
   show();
 };
 $('#main').onclick = e => {
-  if (e.target.closest('#albSave')) { save(`album=${S.album}`); return; }
+  if (e.target.closest('#albSave')) { save(S.only ? 'ids=' + S.list.map(m => m.id).join(',') : `album=${S.album}`); return; }
   const d = e.target.closest('[data-dir]');
   if (d) { S.dir = d.dataset.dir; show(); return; }
   const a = e.target.closest('[data-album]');
@@ -264,7 +270,7 @@ async function unlock(pin) {
   }
   U = r.u; sessionStorage.setItem('kasane.u', U);
   $('#pinDlg').hidden = true; $('#pinIn').value = '';
-  S.tab = 'sec'; S.album = null; S.dir = '';   // 開いたら隠したものだけの画面へ
+  S.only = true; S.album = null; S.dir = '';   // 開いたら隠したものだけ（タブはそのまま。フォルダのタブで隠しフォルダごとに見られる）
   await load();
 }
 function lock(quiet) {
@@ -273,7 +279,7 @@ function lock(quiet) {
   U = ''; sessionStorage.removeItem('kasane.u');
   // すぐ画面から消す（アプリの切り替え画面に残さない）
   S.all = S.all.filter(m => !m.sec); S.byId = new Map(S.all.map(m => [m.id, m])); S.unlocked = false;
-  if (S.tab === 'sec') S.tab = 'photos';
+  S.only = false;
   closeViewer();
   if (!quiet) load(true); else show(true);
 }
