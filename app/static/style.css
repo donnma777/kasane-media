@@ -30,6 +30,9 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 #nav button.on, #labelNav button.on, #albumNav button.on { background: var(--sel); color: #fff; }
 .n { color: var(--muted); font-size: 12px; }
 button.on .n { color: inherit; }
+.side-off .side { display: none; }
+.side-btn { padding: 4px 6px; display: inline-flex; align-items: center; margin-left: -8px; }
+.side-off .side-btn { color: var(--accent, inherit); }
 .side-sec { font-size: 11px; color: var(--muted); padding: 16px 10px 4px; }
 .side-foot { margin-top: auto; padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 .side-foot button { text-align: left; }

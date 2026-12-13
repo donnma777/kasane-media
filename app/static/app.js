@@ -714,7 +714,19 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'a' && e.ctrlKey && G.spacer) { e.preventDefault(); S.list.forEach(x => S.sel.add(x.id)); refreshCells(); }
   else if (e.key === 'Delete' && S.sel.size) trashIds(selIds());
   else if (e.key === 'f' && e.ctrlKey) { e.preventDefault(); $('#search').focus(); }
+  else if (e.key.toLowerCase() === 'b' && e.ctrlKey) { e.preventDefault(); toggleSide(); }
 });
+
+// ---------- サイドバーを隠す ----------
+function toggleSide(off = !document.body.classList.contains('side-off')) {
+  document.body.classList.toggle('side-off', off);
+  localStorage.setItem('ks.sideOff', off ? '1' : '0');
+  const t = off ? 'サイドバーを出す' : 'サイドバーを隠す';
+  $('#btnSide').title = t + '（Ctrl+B）';
+  $('#btnSide').setAttribute('aria-label', t);
+}
+toggleSide(localStorage.getItem('ks.sideOff') === '1');
+$('#btnSide').onclick = () => toggleSide();
 
 // ---------- 上の操作 ----------
 $('#nav').onclick = e => { const b = e.target.closest('[data-v]'); if (b) navigate(b.dataset.v); };
