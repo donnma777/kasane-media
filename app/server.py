@@ -89,9 +89,9 @@ def compact():
         rows.append([m['id'], 1 if m['kind'] == 'video' else 0, round(taken(m)), w, h,
                      round(m['duration'] or 0, 1), m['rating'] or 0, m['fav'] or 0, fi[m['folder']], m['name'], m['ext'], m['size'] or 0,
                      m['labels'] or 0, int(m['mtime'] or 0), m['camera'] or '', 1 if m['lat'] is not None else 0,
-                     int(m['rotate'] or 0) % 360, pi[pl], 1 if m['taken_user'] else 0])
+                     int(m['rotate'] or 0) % 360, pi[pl], 1 if m['taken_user'] else 0, 1 if m['hidden'] else 0])
     return {'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'rating', 'fav', 'fi', 'name', 'ext', 'size', 'labels', 'mtime', 'camera', 'gps',
-                       'rot', 'pl', 'fixed'],
+                       'rot', 'pl', 'fixed', 'hid'],
             'folders': folders, 'places': places, 'rows': rows, 'ver': lib.version, 'roots': lib.folders(), 'albums': lib.albums()}
 
 
@@ -328,6 +328,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'ok': start_scan()})
         if path == '/api/rate':
             lib.set_user(ids(), {'rating': max(0, min(5, int(b.get('rating') or 0)))})
+            return self._json({'ok': True})
+        if path == '/api/hide':
+            lib.set_user(ids(), {'hidden': 1 if b.get('hidden') else 0})
             return self._json({'ok': True})
         if path == '/api/fav':
             lib.set_user(ids(), {'fav': 1 if b.get('fav') else 0})
@@ -567,8 +570,9 @@ class LanView:
     def shown(self):
         """見せる写真・動画（並べる順）とアルバム"""
         c = self.conf()
-        ms = lib.all()
-        albums = [a for a in lib.albums() if c['scope'] != 'albums' or a['id'] in c['albums']]
+        ms = [m for m in lib.all() if not m['hidden']]   # 非表示にしたものは見せない
+        vis = {m['id'] for m in ms}
+        albums = [{**a, 'items': [i for i in a['items'] if i in vis], 'cover': a['cover'] if a['cover'] in vis else None} for a in lib.albums() if c['scope'] != 'albums' or a['id'] in c['albums']]
         if c['scope'] == 'fav':
             ms = [m for m in ms if m['fav']]
         elif c['scope'] == 'albums':

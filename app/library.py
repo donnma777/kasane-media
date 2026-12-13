@@ -14,6 +14,7 @@ COLS = {
     'added': 'REAL', 'missing': 'INTEGER',
     'rotate': 'INTEGER', 'taken_user': 'REAL',                    # Kasane の中だけの回転（時計回りの度）・直した撮った日
     'phash': 'TEXT', 'phash_key': 'TEXT', 'sharp': 'REAL',        # 似た写真を探す用（見た目の指紋・くっきり具合）
+    'hidden': 'INTEGER',                                          # 非表示（ファイルはそのまま。整理 →「非表示中」で戻せる）
 }
 
 
@@ -110,8 +111,8 @@ class Library:
             return [self._row(r) for r in self.conn.execute('SELECT * FROM media WHERE missing=0')]
 
     def set_user(self, ids, values):
-        """★（rating）・お気に入り（fav）・回転（rotate）・直した撮った日（taken_user）"""
-        allowed = {k: v for k, v in values.items() if k in ('rating', 'fav', 'rotate', 'taken_user')}
+        """★（rating）・お気に入り（fav）・回転（rotate）・直した撮った日（taken_user）・非表示（hidden）"""
+        allowed = {k: v for k, v in values.items() if k in ('rating', 'fav', 'rotate', 'taken_user', 'hidden')}
         if not allowed or not ids:
             return
         with self.lock:

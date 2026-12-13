@@ -23,6 +23,7 @@
       <div class="side-sec">整理</div>
       <button data-v="similar">似た写真</button>
       <button data-v="dups">同じファイル</button>
+      <button data-v="hidden">非表示中</button>
     </nav>
     <div class="side-sec" id="albumHead" hidden>アルバム</div>
     <nav id="albumNav"></nav>
@@ -43,6 +44,7 @@
       <input id="search" type="search" placeholder="探す（名前・2024-05・label:旅行・★4・動画 など）" autocomplete="off">
       <select id="groupBy" title="まとめ方"><option value="day">日ごと</option><option value="month">月ごと</option><option value="year">年ごと</option></select>
       <button id="btnSort" class="ghost" title="並び順">新しい順</button>
+      <button id="btnMode" class="ghost mode-btn"></button>
       <input id="zoom" type="range" min="90" max="340" value="170" title="大きさ">
     </header>
     <div class="selbar" id="selbar" hidden>
@@ -56,6 +58,7 @@
       <button data-sa="rotate" title="右へ回す（Kasane の中だけ）">⟳ 回す</button>
       <button data-sa="date">日付を直す</button>
       <button data-sa="export">書き出す</button>
+      <button data-sa="hide">非表示</button>
       <button data-sa="more" title="ほかの操作">⋯</button>
       <button data-sa="trash" class="danger">ごみ箱へ</button>
       <span class="sp"></span>
