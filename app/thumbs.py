@@ -75,6 +75,43 @@ def make(root, m, kind='t'):
     return p
 
 
+def jpeg(m, kind='t'):
+    """ファイルに残さずに作る（隠すフォルダの中のもの）。JPEG のバイト列（作れなければ None）"""
+    import io
+    _busy['last'] = time.time()
+
+    def run():
+        im = _render(m, SIZE if kind == 't' else PREVIEW)
+        if im is None:
+            return None
+        b = io.BytesIO()
+        im.save(b, 'JPEG', quality=82 if kind == 't' else 90)
+        return b.getvalue()
+    return _pool.submit(run).result(timeout=60)
+
+
+def image(m):
+    """ファイルに残さずに一覧の大きさの絵を作る（似た写真の指紋用）"""
+    return _pool.submit(_render, m, SIZE).result(timeout=60)
+
+
+def purge(root, ids):
+    """この写真・動画のサムネイルを消す（隠すフォルダに入れたとき）"""
+    n = 0
+    for i in ids:
+        d = os.path.join(root, f'{i % 256:02x}')
+        if not os.path.isdir(d):
+            continue
+        for fn in os.listdir(d):
+            if fn.startswith(f'{i}_'):
+                try:
+                    os.remove(os.path.join(d, fn))
+                    n += 1
+                except OSError:
+                    pass
+    return n
+
+
 def get(root, m, kind='t'):
     """画面から：別の糸で作って待つ（Windows のしくみは糸ごとに準備が要るので、決まった糸で）"""
     _busy['last'] = time.time()

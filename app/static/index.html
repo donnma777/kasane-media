@@ -20,6 +20,7 @@
       <button data-v="albums">アルバム<span class="n" id="nAlb"></span></button>
       <button data-v="places">場所</button>
       <button data-v="folders">フォルダ</button>
+      <button data-v="captures">スクショ・録画<span class="n" id="nCap"></span></button>
       <div class="side-sec">整理</div>
       <button data-v="similar">似た写真</button>
       <button data-v="dups">同じファイル</button>
@@ -41,6 +42,7 @@
       <div class="ttl"><b id="viewTitle">タイムライン</b><small id="viewSub"></small></div>
       <div id="viewActions" class="vact"></div>
       <span class="sp"></span>
+      <button id="propBtn" class="prop-btn" hidden title="Claude からの変更案を見る"></button>
       <span id="privBadge" class="priv-badge" hidden><button id="privOnly"></button><button id="privX" title="また隠す（Ctrl+Shift+H）">✕</button></span>
       <input id="search" type="search" placeholder="探す（名前・2024-05・label:旅行・★4・動画 など）" autocomplete="off">
       <select id="groupBy" title="まとめ方"><option value="day">日ごと</option><option value="month">月ごと</option><option value="year">年ごと</option></select>
@@ -78,11 +80,21 @@
     <span class="v-stars" id="vStars"></span>
     <button data-va="fav" id="vFav" title="お気に入り（F）">♡</button>
     <button data-va="rotate" title="右へ回す（R）／左へは Shift+R">⟳</button>
+    <button data-va="cut" title="動画を切り出す（X）">✂ 切り出す</button>
     <button data-va="slide" id="vSlide" title="スライドショー（スペース）">▶ スライドショー</button>
     <button data-va="info" title="情報（I）">ⓘ</button>
     <button data-va="more" title="ほかの操作">⋯</button>
   </div>
   <div class="v-stage" id="vStage"></div>
+  <div class="v-cut" id="vCut" hidden>
+    <button data-cut="start" title="いまのところを始めに（[）">⇤ ここから</button><b id="cutStart">0:00.0</b>
+    <div class="cut-bar" id="cutBar"><i id="cutRange"></i><u id="cutNow"></u></div>
+    <b id="cutEnd">0:00.0</b><button data-cut="end" title="いまのところを終わりに（]）">ここまで ⇥</button>
+    <button data-cut="play" title="決めたところだけ流す">▶ 確かめる</button>
+    <span id="cutLen" class="muted"></span>
+    <button data-cut="go" class="primary">切り出す</button><button data-cut="close" class="ghost">やめる</button>
+    <span id="cutProg" class="muted"></span>
+  </div>
   <button class="v-nav prev" data-va="prev" title="前（←）">‹</button>
   <button class="v-nav next" data-va="next" title="次（→）">›</button>
   <aside class="v-info" id="vInfo" hidden></aside>
@@ -112,6 +124,9 @@
     <h3>隠すフォルダ</h3>
     <p class="muted">人に見られたくないフォルダを、フォルダごと出さないようにします（1 枚ずつの「非表示」とは別）。隠しているあいだは、タイムライン・探す・思い出・アルバム・場所・スマホで見る画面のどこにも出ません。見るときは「いまだけ見せる」か Ctrl+Shift+H。アプリを開き直すと、また隠れます。スマホで見る画面には、見せているときも出しません。</p>
     <div id="privBox"></div>
+    <h3>Claude から操作</h3>
+    <p class="muted">Claude（Claude Desktop・Claude Code）から、写真・動画を探したり、ラベル・★・アルバムの変更を頼んだりできます。変更は「変更案」として届き、ここで承認したものだけ反映されます。ファイルの削除・移動はできません。非表示にしたもの・隠すフォルダの中のものは、Claude には見せません。</p>
+    <div id="mcpBox"></div>
     <h3>このアプリについて</h3>
     <p class="muted">Kasane（重）<span id="verText"></span> — 写真・動画をこの PC の中だけで整理します。★・お気に入り・ラベル・アルバム・回転・直した日付は Kasane の中に覚え、元のファイルには書きません。</p>
     <p class="muted">地名のデータ：GeoNames（CC BY 4.0）をもとにしています。</p>
@@ -161,6 +176,15 @@
     </div>
     <div id="impProg" hidden><div class="bar"><i></i></div><p class="muted" id="impProgText"></p></div>
     <div class="row end"><button id="impNo">閉じる</button><button id="impYes" class="primary" hidden>取り込む</button></div>
+  </div>
+</div>
+
+<div id="propDlg" class="modal" hidden>
+  <div class="dlg wide">
+    <h2 id="propTitle">Claude からの変更案</h2>
+    <p id="propNote" class="muted"></p>
+    <div id="propList" class="prop-list"></div>
+    <div class="row end"><button id="propNo">見送る</button><button id="propLater" class="ghost">あとで</button><button id="propYes" class="primary">チェックしたものを反映</button></div>
   </div>
 </div>
 

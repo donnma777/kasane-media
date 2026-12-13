@@ -138,6 +138,17 @@ def save_file(win, filename):
     return os.path.normpath(r[0] if isinstance(r, (list, tuple)) else r)
 
 
+def clear_cache(win):
+    """画面（WebView2）のキャッシュを消す（隠すフォルダに入れたとき、前に出したサムネイルが残らないように）"""
+    try:
+        from Microsoft.Web.WebView2.Core import CoreWebView2BrowsingDataKinds
+        from System import Action
+        core = win.native.browser.webview.CoreWebView2
+        win.native.Invoke(Action(lambda: core.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache)))
+    except Exception as e:
+        print('キャッシュを消せませんでした:', e)
+
+
 def main():
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)   # タスクバーで Python と別のアプリに
@@ -161,6 +172,9 @@ def main():
     server.hooks['pick_folder'] = lambda: pick_folder(win)
     server.hooks['focus'] = lambda: focus(win)
     server.hooks['save_file'] = lambda filename: save_file(win, filename)
+    server.hooks['minimize'] = lambda: win.minimize()
+    server.hooks['clear_cache'] = lambda: clear_cache(win)
+    win.events.minimized += lambda: server.on_minimized()
     win.events.shown += lambda: setup_window(win)
     win.events.closing += lambda: save_state(win)
     webview.start(gui='edgechromium', private_mode=False, storage_path=os.path.join(DATA, 'webview'))

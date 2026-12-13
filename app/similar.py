@@ -16,10 +16,13 @@ def _key(m):
 
 
 def fingerprint(path):
-    """(dHash の 16 進, くっきり具合)"""
+    """(dHash の 16 進, くっきり具合)。path は場所か Pillow の絵"""
     from PIL import Image, ImageFilter, ImageStat
-    with Image.open(path) as im:
-        g = im.convert('L')
+    if isinstance(path, Image.Image):
+        g = path.convert('L')
+    else:
+        with Image.open(path) as im:
+            g = im.convert('L')
     small = g.resize((9, 8), Image.LANCZOS)
     px = list(small.getdata())
     bits = 0
@@ -40,8 +43,8 @@ def has_any(lib):
     return any(m.get('phash') for m in lib.all())
 
 
-def start(lib, thumb_root):
-    """指紋のない写真の分を作る（裏で）"""
+def start(lib, thumb_root, nostore=lambda m: False):
+    """指紋のない写真の分を作る（裏で）。nostore(m) が真のものはサムネイルをファイルに残さない"""
     with _lock:
         if STATE['running']:
             return False
@@ -53,9 +56,14 @@ def start(lib, thumb_root):
             for m in todo:
                 h = sh = None
                 try:
-                    p = thumbs.make(thumb_root, m)
-                    if p:
-                        h, sh = fingerprint(p)
+                    if nostore(m):
+                        im = thumbs.image(m)
+                        if im is not None:
+                            h, sh = fingerprint(im)
+                    else:
+                        p = thumbs.make(thumb_root, m)
+                        if p:
+                            h, sh = fingerprint(p)
                 except Exception as e:
                     print('指紋を作れませんでした:', m['path'], e)
                 lib.set_phash(m['id'], _key(m), h, sh)   # 作れなかったものも「調べた」にする（何度も調べ直さない）

@@ -46,8 +46,8 @@ const S = {
   sortKey: localStorage.getItem('ks.sortKey') || 'taken',               // リストで並べる列
   list: [], sel: new Set(), anchor: -1,
 };
-if (['label', 'folder', 'album', 'place'].includes(S.view)) S.view = 'timeline';
-const SUB_VIEWS = ['label', 'folder', 'album', 'place'];
+if (['label', 'folder', 'album', 'place', 'smart', 'game'].includes(S.view)) S.view = 'timeline';
+const SUB_VIEWS = ['label', 'folder', 'album', 'place', 'smart', 'game'];
 
 function fromRows(r) {
   const F = r.fields;
@@ -57,8 +57,10 @@ function fromRows(r) {
     id: a[ix.id], video: !!a[ix.video], taken: a[ix.taken], w: a[ix.w], h: a[ix.h], dur: a[ix.dur], rating: a[ix.rating], fav: !!a[ix.fav],
     folder: r.folders[a[ix.fi]], name: a[ix.name], ext: a[ix.ext], size: a[ix.size], labels: a[ix.labels] || [], mtime: a[ix.mtime],
     camera: a[ix.camera], gps: !!a[ix.gps], rot: a[ix.rot] || 0, place: r.places[a[ix.pl]] || '', fixed: !!a[ix.fixed], hidden: !!a[ix.hid], priv: !!a[ix.pv],
+    cap: a[ix.cap] || 0, game: (r.games || [])[a[ix.gm]] || '',
   }));
   S.albums = r.albums || [];
+  S.smart = r.smart || [];
   S.byId = new Map(S.all.map(m => [m.id, m]));   // 非表示のものも入れておく（非表示中の画面・戻すときに使う）
   S.priv = r.priv || { shown: false, count: 0, pin: false, folders: [] };
   if (!S.priv.shown) S.privOnly = false;
@@ -105,7 +107,7 @@ function tokens(q) {
 }
 const KEYS = { type: 'type', 種類: 'type', label: 'label', ラベル: 'label', rating: 'rating', 評価: 'rating', ext: 'ext', 形式: 'ext',
   folder: 'folder', フォルダ: 'folder', camera: 'camera', カメラ: 'camera', len: 'len', 長さ: 'len', date: 'date', 日付: 'date', name: 'name', 名前: 'name',
-  place: 'place', 場所: 'place', 地名: 'place' };
+  place: 'place', 場所: 'place', 地名: 'place', game: 'game', ゲーム: 'game' };
 function makeFilter(q) {
   const tests = [];
   for (const { neg, key, val } of tokens(q)) {
@@ -118,8 +120,12 @@ function makeFilter(q) {
       else if (['動画', 'video', 'videos'].includes(w)) t = x => x.video;
       else if (['写真', 'photo', 'photos'].includes(w)) t = x => !x.video;
       else if (['gps', '位置あり'].includes(w)) t = x => x.gps;
-      else t = dateTest(w) || (x => normStr(`${x.name} ${x.folder} ${x.camera} ${x.place} ${x.labels.join(' ')}`).includes(w));
-    } else if (k === 'type') t = ['動画', 'video'].includes(v) ? x => x.video : x => !x.video;
+      else if (['スクショ', 'スクリーンショット', 'screenshot'].includes(w)) t = x => x.cap === 1;
+      else if (['録画', 'クリップ', 'clip', 'clips'].includes(w)) t = x => x.cap === 2;
+      else if (['ゲーム', 'game', 'games'].includes(w)) t = x => x.cap > 0;
+      else t = dateTest(w) || (x => normStr(`${x.name} ${x.folder} ${x.camera} ${x.place} ${x.labels.join(' ')} ${x.game}`).includes(w));
+    } else if (k === 'type') t = ['動画', 'video'].includes(v) ? x => x.video : ['スクショ', 'screenshot'].includes(v) ? x => x.cap === 1 : ['録画', 'clip'].includes(v) ? x => x.cap === 2 : x => !x.video;
+    else if (k === 'game') t = x => normStr(x.game).includes(v);
     else if (k === 'label') t = v.startsWith('=') ? x => x.labels.some(l => normStr(l) === v.slice(1)) : x => x.labels.some(l => normStr(l).includes(v));
     else if (k === 'rating') { const nt = numTest(v); t = nt ? x => nt(x.rating) : null; }
     else if (k === 'ext') t = x => normStr(x.ext) === v.replace(/^\./, '');
@@ -137,13 +143,21 @@ function makeFilter(q) {
 
 // ---------- 今の一覧 ----------
 const VIEW_NAMES = { timeline: 'タイムライン', photos: '写真', videos: '動画', fav: 'お気に入り', folders: 'フォルダ', dups: '同じファイル',
-  albums: 'アルバム', places: '場所', similar: '似た写真', hidden: '非表示中' };
-const LIST_VIEWS = ['folders', 'dups', 'albums', 'places', 'similar'];   // 写真を並べない画面
+  albums: 'アルバム', places: '場所', similar: '似た写真', hidden: '非表示中', captures: 'スクショ・録画' };
+const LIST_VIEWS = ['folders', 'dups', 'albums', 'places', 'similar', 'captures'];   // 写真を並べない画面
+const PARENT = { folder: 'folders', album: 'albums', place: 'places', smart: 'albums', game: 'captures' };
+const smartOf = id => S.smart.find(a => a.id === id);
+const gameName = g => g || 'その他（ゲーム名がわからないもの）';
+S.hideCaps = localStorage.getItem('ks.hideCaps') === '1';   // スクショ・録画をタイムライン・写真・動画・思い出に出さない
+const capsOut = xs => S.hideCaps ? xs.filter(x => !x.cap) : xs;
 const albumOf = id => S.albums.find(a => a.id === id);
 function currentList() {
   let xs = S.all;
+  if (['timeline', 'photos', 'videos'].includes(S.view) && !S.search) xs = capsOut(xs);   // 探したときは出す
   if (S.view === 'photos') xs = xs.filter(x => !x.video);
   else if (S.view === 'videos') xs = xs.filter(x => x.video);
+  else if (S.view === 'smart') { const a = smartOf(S.arg); xs = a ? xs.filter(makeFilter(a.q)) : []; }
+  else if (S.view === 'game') xs = xs.filter(x => x.cap && gameName(x.game) === S.arg && (!S.capKind || x.cap === S.capKind));
   else if (S.view === 'fav') xs = xs.filter(x => x.fav);
   else if (S.view === 'label') xs = xs.filter(x => x.labels.includes(S.arg));
   else if (S.view === 'folder') { const p = S.arg.toLowerCase() + '\\'; xs = xs.filter(x => x.folder.toLowerCase() === S.arg.toLowerCase() || x.folder.toLowerCase().startsWith(p)); }
@@ -196,11 +210,13 @@ function setPrivOnly(on) {
 }
 function renderNav() {
   drawPrivBadge();
-  const parent = { folder: 'folders', album: 'albums', place: 'places' }[S.view] || S.view;
+  const parent = PARENT[S.view] || S.view;
   $$('#nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === parent));
-  $('#nAlb').textContent = S.albums.length || '';
-  $('#albumHead').hidden = !S.albums.length;
-  $('#albumNav').innerHTML = S.albums.slice(0, 30).map(a => `<button data-album="${a.id}" class="${S.view === 'album' && S.arg === a.id ? 'on' : ''}"><span>${esc(a.name)}</span><span class="n">${shownIds(a.items).length}</span></button>`).join('');
+  $('#nAlb').textContent = (S.albums.length + S.smart.length) || '';
+  $('#albumHead').hidden = !S.albums.length && !S.smart.length;
+  $('#albumNav').innerHTML = S.albums.slice(0, 30).map(a => `<button data-album="${a.id}" class="${S.view === 'album' && S.arg === a.id ? 'on' : ''}"><span>${esc(a.name)}</span><span class="n">${shownIds(a.items).length}</span></button>`).join('')
+    + S.smart.slice(0, 30).map(a => `<button data-smart="${a.id}" class="${S.view === 'smart' && S.arg === a.id ? 'on' : ''}" title="条件：${esc(a.q)}"><span>⚡ ${esc(a.name)}</span></button>`).join('');
+  const nc = S.all.filter(x => x.cap).length; $('#nCap').textContent = nc || '';
   $('#nAll').textContent = S.all.length || '';
   $('#nPhoto').textContent = S.all.filter(x => !x.video).length || '';
   $('#nVideo').textContent = S.all.filter(x => x.video).length || '';
@@ -219,8 +235,9 @@ function render(rebuild = false) {
   renderNav();
   const c = $('#content');
   if (S.view === 'album' && !albumOf(S.arg)) { S.view = 'albums'; S.arg = null; }
+  if (S.view === 'smart' && !smartOf(S.arg)) { S.view = 'albums'; S.arg = null; }
   const title = S.view === 'label' ? `ラベル「${S.arg}」` : S.view === 'folder' ? S.arg.split('\\').pop()
-    : S.view === 'album' ? albumOf(S.arg).name : S.view === 'place' ? S.arg : VIEW_NAMES[S.view];
+    : S.view === 'album' ? albumOf(S.arg).name : S.view === 'place' || S.view === 'game' ? S.arg : S.view === 'smart' ? '⚡ ' + smartOf(S.arg).name : VIEW_NAMES[S.view];
   $('#viewTitle').textContent = title;
   $('#btnBack').hidden = !SUB_VIEWS.includes(S.view);
   const gridView = !LIST_VIEWS.includes(S.view);
@@ -241,6 +258,7 @@ function render(rebuild = false) {
   if (S.view === 'similar') { renderSimilar(c); G.spacer = null; updateSelbar(); return; }
   if (S.view === 'albums') { renderAlbums(c); G.spacer = null; updateSelbar(); return; }
   if (S.view === 'places') { renderPlaces(c); G.spacer = null; updateSelbar(); return; }
+  if (S.view === 'captures') { renderCaptures(c); G.spacer = null; updateSelbar(); return; }
   if (rebuild || !G.spacer || !c.contains(G.spacer)) {
     S.list = currentList();
     const nv = S.list.filter(x => x.video).length;
@@ -675,7 +693,7 @@ function openViewerList(list, i) {   // 思い出・似た写真など、今の�
   openViewer(i); V.temp = true;
 }
 function closeViewer() {
-  stopSlide();
+  stopSlide(); cutClose();
   $('#viewer').hidden = true;
   $('#vStage').innerHTML = '';
   if (V.temp) { V.temp = false; const st = $('#content').scrollTop; render(true); $('#content').scrollTop = st; draw(); return; }
@@ -713,6 +731,8 @@ function drawViewerBar() {
   $('#vName').textContent = m.name;
   $('#vDate').textContent = `${fmtDate(m.taken)}${m.place ? '　' + m.place : ''}　${V.i + 1} / ${S.list.length}`;
   $('[data-va="rotate"]').hidden = m.video;
+  $('[data-va="cut"]').hidden = !m.video;
+  if (!m.video && !$('#vCut').hidden) cutClose();
   $('#vFav').classList.toggle('on', m.fav); $('#vFav').textContent = m.fav ? '♥' : '♡';
   $('#vStars').innerHTML = [1, 2, 3, 4, 5].map(n => `<span data-vstar="${n}" class="${n <= m.rating ? 'on' : ''}">★</span>`).join('');
   $('#vSlide').textContent = V.slide ? '❚❚ 止める' : '▶ スライドショー';
@@ -760,6 +780,7 @@ $('#vStage').addEventListener('pointerdown', e => {
 });
 window.addEventListener('resize', () => { if (!$('#viewer').hidden) fitImage(); });
 function next(d) {
+  if (!$('#vCut').hidden) cutClose();
   const ni = V.i + d;
   if (ni < 0 || ni >= S.list.length) { if (V.slide) stopSlide(); return; }
   V.i = ni; showItem();
@@ -812,6 +833,7 @@ $('#viewer').addEventListener('click', async e => {
   else if (a === 'trash') viewerTrash();
   else if (a === 'rotate') rotate([m.id], e.shiftKey ? -90 : 90);
   else if (a === 'date') openDate([m.id]);
+  else if (a === 'cut') cutOpen();
   else if (a === 'more') { const r = e.target.getBoundingClientRect(); showMenu(r.left - 150, r.bottom + 4, [
     { label: 'ラベルを付ける…', fn: () => addLabel([m.id]) },
     { label: 'アルバムへ…', fn: () => albumMenu([m.id], r.left - 150, r.bottom + 4) },
@@ -849,6 +871,9 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Delete' && m) viewerTrash();
     else if (e.key.toLowerCase() === 'r' && m && !m.video) rotate([m.id], e.shiftKey ? -90 : 90);
     else if (e.key.toLowerCase() === 'h' && m && !e.ctrlKey) viewerHide();
+    else if (e.key.toLowerCase() === 'x' && m?.video) $('#vCut').hidden ? cutOpen() : cutClose();
+    else if (e.key === '[' && !$('#vCut').hidden) cutSet('start');
+    else if (e.key === ']' && !$('#vCut').hidden) cutSet('end');
     else return;
     e.preventDefault();
     return;
@@ -888,9 +913,9 @@ $('#labelNav').oncontextmenu = e => {
     { label: 'このラベルを消す…', fn: async () => { if (await ask(`ラベル「${name}」を全部の写真・動画から外しますか？（写真・動画はそのまま）`, '外す')) { await api('/api/labels', { delete: name }); if (S.view === 'label') S.view = 'timeline'; await loadMedia(); } } },
   ]);
 };
-$('#btnBack').onclick = () => navigate({ folder: 'folders', album: 'albums', place: 'places' }[S.view]
+$('#btnBack').onclick = () => navigate(PARENT[S.view]
   || (S.prev?.view && !SUB_VIEWS.includes(S.prev.view) ? S.prev.view : 'timeline'));
-$('#albumNav').onclick = e => { const b = e.target.closest('[data-album]'); if (b) navigate('album', +b.dataset.album); };
+$('#albumNav').onclick = e => { const b = e.target.closest('[data-album]'); if (b) navigate('album', +b.dataset.album); const sm = e.target.closest('[data-smart]'); if (sm) navigate('smart', +sm.dataset.smart); };
 let searchT;
 $('#search').oninput = () => { clearTimeout(searchT); searchT = setTimeout(() => { S.search = $('#search').value.trim(); $('#content').scrollTop = 0; render(true); }, 200); };
 $('#groupBy').value = S.group;
@@ -921,6 +946,138 @@ async function drawSettings() {
   $('#folderPath').hidden = $('#btnAddPath').hidden = st.pick;
   drawLan(await api('/api/lan'));
   drawPriv();
+  drawMcp();
+}
+
+// ---------- Claude から操作（MCP の登録・変更案） ----------
+async function drawMcp() {
+  let st; try { st = await api('/api/mcp'); } catch { return; }
+  const row = (k, label, x) => `<div class="row"><span>${label}</span><span class="muted">${x.registered ? 'つないであります' : x.found === false ? '見つかりません' : 'まだつないでいません'}</span><span class="sp"></span>
+    <button data-mcp="${k}" data-on="${x.registered ? 0 : 1}"${x.found === false && !x.registered ? ' disabled' : ''}>${x.registered ? '外す' : 'つなぐ'}</button></div>`;
+  $('#mcpBox').innerHTML = row('desktop', 'Claude Desktop', st.desktop) + row('code', 'Claude Code', st.code)
+    + `<label class="chk"><input type="checkbox" id="mcpImg"${st.images ? ' checked' : ''}> Claude に写真を見せる（小さいサムネイル。オフのときは名前・日付・ラベルなどの情報だけ）</label>
+    <p class="muted small">Claude Desktop はつないだあと開き直すと使えます。</p>`;
+  $('#mcpImg').onchange = e => api('/api/agent/settings', { images: e.target.checked }).catch(er => toast(er.message, true));
+}
+$('#mcpBox').addEventListener('click', async e => {
+  const b = e.target.closest('[data-mcp]'); if (!b) return;
+  b.disabled = true;
+  try { await api('/api/mcp/register', { target: b.dataset.mcp, on: b.dataset.on === '1' }); toast(b.dataset.on === '1' ? 'つなぎました' : '外しました'); } catch (er) { toast(er.message, true); }
+  drawMcp();
+});
+const OPS = { labels: 'ラベル', rating: '★', fav: 'お気に入り', album: 'アルバム', smart: '自動のアルバム' };
+function propLine(ch) {
+  const n = ch.ids ? `${ch.ids.length}件` : '';
+  if (ch.op === 'labels') return `${n}に ${ch.add.length ? `「${ch.add.map(esc).join('・')}」を付ける` : ''}${ch.add.length && ch.remove.length ? '、' : ''}${ch.remove.length ? `「${ch.remove.map(esc).join('・')}」を外す` : ''}`;
+  if (ch.op === 'rating') return `${n}を ${ch.rating ? '★' + ch.rating : '評価なし'} にする`;
+  if (ch.op === 'fav') return `${n}を お気に入り${ch.fav ? 'にする' : 'から外す'}`;
+  if (ch.op === 'album') return `${n}を アルバム「${esc(ch.name)}」に入れる${S.albums.some(a => a.name === ch.name) ? "" : "（新しく作る）"}`;
+  if (ch.op === 'smart') return `自動のアルバム「${esc(ch.name)}」を作る（条件：${esc(ch.q)}、いま ${S.all.filter(makeFilter(ch.q)).length}件）`;
+  return esc(ch.op);
+}
+let propCur = null;
+$('#propBtn').onclick = async () => {
+  const r = await api('/api/proposals').catch(() => null);
+  propCur = r?.proposals?.[0]; if (!propCur) { $('#propBtn').hidden = true; return; }
+  $('#propTitle').textContent = propCur.title; $('#propNote').textContent = propCur.note || '';
+  $('#propList').innerHTML = propCur.changes.map((ch, i) => { const thumbs = (ch.ids || []).slice(0, 8).map(id => S.byId.get(id)).filter(Boolean);
+    return `<label class="prop"><input type="checkbox" data-pi="${i}" checked><span><b>${OPS[ch.op] || ch.op}</b> ${propLine(ch)}<span class="pthumbs">${thumbs.map(m => `<img src="${tu(m)}" alt="">`).join('')}${(ch.ids || []).length > 8 ? `<i>ほか ${(ch.ids.length - 8)}件</i>` : ''}</span></span></label>`; }).join('');
+  $('#propDlg').hidden = false;
+};
+async function propDecide(accept) {
+  if (!propCur) return;
+  const skip = $$('[data-pi]').filter(x => !x.checked).map(x => +x.dataset.pi);
+  try { await api('/api/proposals/decide', { id: propCur.id, accept, skip }); } catch (e) { toast(e.message, true); return; }
+  $('#propDlg').hidden = true; toast(accept ? '反映しました' : '見送りました'); propCur = null;
+  await loadMedia(); poll();
+}
+$('#propYes').onclick = () => propDecide(true);
+$('#propNo').onclick = () => propDecide(false);
+$('#propLater').onclick = () => { $('#propDlg').hidden = true; };
+
+// ---------- 動画：マウスを乗せると流れる（横に動かすとその場所へ） ----------
+let hov = null;
+function hoverStop() { if (!hov) return; clearTimeout(hov.t); hov.v?.remove(); hov.bar?.remove(); hov = null; }
+$('#content').addEventListener('pointerover', e => {
+  const cell = e.target.closest('.spacer > .cell:not(.row)');
+  if (hov && hov.cell === cell) return;
+  hoverStop();
+  if (!cell || S.dragging) return;
+  const m = S.list[+cell.dataset.i];
+  if (!m?.video) return;
+  hov = { cell, m, t: setTimeout(() => {
+    if (!hov || hov.cell !== cell) return;
+    const v = document.createElement('video');
+    v.className = 'hov'; v.muted = true; v.loop = true; v.playsInline = true; v.preload = 'auto'; v.src = `/file/${m.id}`;
+    v.onerror = () => hoverStop();
+    v.onloadedmetadata = () => { if (v.duration > 30) v.currentTime = v.duration * 0.1; v.play().catch(() => { }); };
+    const bar = document.createElement('div'); bar.className = 'hov-bar'; bar.innerHTML = '<i></i>';
+    v.ontimeupdate = () => { if (v.duration) bar.firstChild.style.width = (v.currentTime / v.duration * 100) + '%'; };
+    cell.append(v, bar); hov.v = v; hov.bar = bar;
+  }, 350) };
+});
+$('#content').addEventListener('pointermove', e => {
+  if (!hov?.v?.duration || !e.shiftKey && !hov.scrub && Math.abs(e.movementX) < 2) return;
+  hov.scrub = true;
+  const r = hov.cell.getBoundingClientRect();
+  hov.v.currentTime = Math.max(0, Math.min(0.999, (e.clientX - r.left) / r.width)) * hov.v.duration;
+});
+$('#content').addEventListener('pointerleave', hoverStop);
+$('#content').addEventListener('scroll', hoverStop, { passive: true });
+
+// ---------- 動画の切り出し ----------
+const CUT = { start: 0, end: 0, can: null };
+const fmtT = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+async function cutOpen() {
+  const v = $('#vStage video'); const m = S.list[V.i];
+  if (!v || !m?.video) { toast('この動画は画面で流せないので、切り出せません', true); return; }
+  if (CUT.can === null) { const st = await api('/api/cut').catch(() => ({})); CUT.can = !!st.available; }
+  if (!CUT.can) { toast('この PC では切り出せません（Windows の動画編集の部品が見つかりません）', true); return; }
+  CUT.id = m.id; CUT.start = 0; CUT.end = v.duration || m.dur || 0;
+  $('#vCut').hidden = false; $('#viewer').classList.add('cutting');
+  v.ontimeupdate = cutDraw; cutDraw();
+}
+function cutClose() { $('#vCut').hidden = true; $('#viewer').classList.remove('cutting'); CUT.playTo = null; }
+function cutSet(which) {
+  const v = $('#vStage video'); if (!v) return;
+  CUT[which] = v.currentTime;
+  if (CUT.start >= CUT.end) { if (which === 'start') CUT.end = v.duration; else CUT.start = 0; }
+  cutDraw();
+}
+function cutDraw() {
+  const v = $('#vStage video'); if (!v || $('#vCut').hidden) return;
+  const d = v.duration || 1;
+  $('#cutStart').textContent = fmtT(CUT.start); $('#cutEnd').textContent = fmtT(CUT.end);
+  $('#cutLen').textContent = `${(CUT.end - CUT.start).toFixed(1)} 秒`;
+  $('#cutRange').style.left = (CUT.start / d * 100) + '%'; $('#cutRange').style.width = ((CUT.end - CUT.start) / d * 100) + '%';
+  $('#cutNow').style.left = (v.currentTime / d * 100) + '%';
+  if (CUT.playTo != null && v.currentTime >= CUT.playTo) { v.pause(); CUT.playTo = null; }
+}
+$('#cutBar').addEventListener('pointerdown', e => {
+  const v = $('#vStage video'); if (!v?.duration) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  v.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * v.duration; cutDraw();
+});
+$('#vCut').addEventListener('click', async e => {
+  const a = e.target.closest('[data-cut]')?.dataset.cut; if (!a) return;
+  const v = $('#vStage video');
+  if (a === 'start' || a === 'end') cutSet(a);
+  else if (a === 'play' && v) { v.currentTime = CUT.start; CUT.playTo = CUT.end; v.play(); }
+  else if (a === 'close') cutClose();
+  else if (a === 'go') {
+    if (CUT.end - CUT.start < 0.3) { toast('短すぎます。始めと終わりを決めてください', true); return; }
+    try { await api('/api/cut', { id: CUT.id, start: CUT.start, end: CUT.end }); } catch (er) { toast(er.message, true); return; }
+    CUT.watch = true; $('#cutProg').textContent = '作っています… 0%';
+  }
+});
+function watchCut(c) {
+  if (!CUT.watch || !c) return;
+  if (c.running) { $('#cutProg').textContent = `作っています… ${Math.round(c.progress || 0)}%`; return; }
+  CUT.watch = false;
+  if (c.error) { $('#cutProg').textContent = ''; toast('切り出せませんでした：' + c.error, true); return; }
+  $('#cutProg').textContent = '';
+  toast(`切り出しました：${c.out.split('\\').pop()}（元の動画と同じフォルダ）`);
+  cutClose();
 }
 async function addFolder(path = '') {
   try {
@@ -1007,17 +1164,69 @@ function albumCoverItem(a) { const v = shownIds([a.cover, ...a.items]); return S
 function renderAlbums(c) {
   const q = normStr(S.search);
   const as = S.albums.filter(a => !q || normStr(a.name).includes(q));
-  $('#viewSub').textContent = S.albums.length ? `${S.albums.length}冊` : '';
+  $('#viewSub').textContent = [S.albums.length ? `${S.albums.length}冊` : '', S.smart.length ? `自動 ${S.smart.length}` : ''].filter(Boolean).join(' · ');
   c.innerHTML = `<div class="cards">${as.map(a => { const cv = albumCoverItem(a); const ts = shownIds(a.items).map(id => S.byId.get(id).taken);
     return `<div class="card" data-open-album="${a.id}"><div class="cv">${cv ? `<img src="${tu(cv)}" alt="">` : ''}</div><b>${esc(a.name)}</b><small>${ts.length}件${ts.length ? ' · ' + fmtDate(Math.min(...ts), false).replace(/（.）/, '') : ''}</small></div>`; }).join('')}
-    <div class="card new" id="albumNew"><div class="cv">＋</div><b>新しいアルバム</b><small>写真を選んで「アルバムへ」からも作れます</small></div></div>`;
+    ${S.smart.filter(a => !q || normStr(a.name).includes(q)).map(a => { const xs = S.all.filter(makeFilter(a.q)); const cv = [...xs].sort((x, y) => (y.fav - x.fav) || (y.rating - x.rating) || (y.taken - x.taken))[0];
+      return `<div class="card smart" data-open-smart="${a.id}"><div class="cv">${cv ? `<img src="${tu(cv)}" alt="">` : ''}<span class="bolt">⚡</span></div><b>${esc(a.name)}</b><small>${xs.length}件 · 条件：${esc(a.q)}</small></div>`; }).join('')}
+    <div class="card new" id="albumNew"><div class="cv">＋</div><b>新しいアルバム</b><small>写真を選んで「アルバムへ」からも作れます</small></div>
+    <div class="card new" id="smartNew"><div class="cv">⚡</div><b>条件で自動のアルバム</b><small>「★4」「2024 京都」「スクショ」など、探す条件に合うものが自動で入る</small></div></div>`;
+  $('#smartNew').onclick = () => smartCreate('');
   $('#albumNew').onclick = async () => {
     const name = await ask('新しいアルバムの名前', '作る', { placeholder: '2025 京都旅行 など' });
     if (name === null) return;
     const r = await api('/api/albums', { action: 'create', name }); S.albums = r.albums; navigate('album', r.id);
   };
 }
-$('#content').addEventListener('click', e => { const a = e.target.closest('[data-open-album]'); if (a) navigate('album', +a.dataset.openAlbum); });
+$('#content').addEventListener('click', e => { const a = e.target.closest('[data-open-album]'); if (a) navigate('album', +a.dataset.openAlbum); const sm = e.target.closest('[data-open-smart]'); if (sm) navigate('smart', +sm.dataset.openSmart); });
+
+// ---------- 条件で自動のアルバム ----------
+async function smartAct(body, msg) {
+  let r;
+  try { r = await api('/api/smart', body); } catch (e) { toast(e.message, true); return null; }
+  S.smart = r.smart; if (msg) toast(msg);
+  return r;
+}
+async function smartCreate(q) {
+  q = await ask('条件（探すときと同じ書き方。例：「★4」「2024 place:京都」「スクショ game:原神」「label:家族 -動画」）', '次へ', { value: q, placeholder: '★4 2024' });
+  if (!q) return;
+  const n = S.all.filter(makeFilter(q)).length;
+  const name = await ask(`自動のアルバムの名前（いま ${n}件 当たります）`, '作る', { value: q });
+  if (name === null) return;
+  const r = await smartAct({ action: 'create', name: name || q, q }, '自動のアルバムを作りました（条件に合うものが自動で入ります）');
+  if (r) { $('#search').value = ''; S.search = ''; navigate('smart', r.id); }
+}
+$('#viewActions').addEventListener('click', async e => {
+  const a = e.target.closest('[data-ma]')?.dataset.ma;
+  if (!a) return;
+  if (a === 'fromsearch') return smartCreate(S.search);
+  const sm = smartOf(S.arg); if (!sm) return;
+  if (a === 'cond') { const q = await ask('条件', '変える', { value: sm.q }); if (q && await smartAct({ action: 'update', id: sm.id, q }, '条件を変えました')) render(true); }
+  else if (a === 'rename') { const name = await ask('名前', '変える', { value: sm.name }); if (name && await smartAct({ action: 'update', id: sm.id, name })) render(true); }
+  else if (a === 'delete') { if (await ask(`自動のアルバム「${sm.name}」を消しますか？（中の写真・動画はそのまま）`, '消す') && await smartAct({ action: 'delete', id: sm.id }, '消しました')) navigate('albums'); }
+  else if (a === 'export') openExport(S.list.map(m => m.id));
+});
+
+// ---------- スクショ・録画（ゲームごと） ----------
+function renderCaptures(c) {
+  const by = new Map();
+  for (const x of S.all) {
+    if (!x.cap) continue;
+    const g = gameName(x.game);
+    const e = by.get(g) || { shot: 0, clip: 0, last: null };
+    e[x.cap === 1 ? 'shot' : 'clip']++;
+    if (!e.last || x.taken > e.last.taken) e.last = x;
+    by.set(g, e);
+  }
+  const q = normStr(S.search);
+  const names = [...by.keys()].filter(g => !q || normStr(g).includes(q)).sort((a, b) => (a.startsWith('その他') - b.startsWith('その他')) || by.get(b).last.taken - by.get(a).last.taken);
+  const ns = [...by.values()].reduce((a, e) => a + e.shot, 0), nc = [...by.values()].reduce((a, e) => a + e.clip, 0);
+  $('#viewSub').textContent = by.size ? `スクショ ${ns.toLocaleString()} · 録画 ${nc.toLocaleString()}` : '';
+  if (!by.size) { c.innerHTML = '<div class="empty"><h2>スクショ・録画は見つかりませんでした</h2><p>Xbox Game Bar（Captures）・NVIDIA・Steam・OBS の録画や、「スクリーンショット」の名前のファイルを、ゲームごとにまとめます。カメラで撮った写真・動画とは分けて数えます。</p></div>'; return; }
+  c.innerHTML = `<div class="flist">${names.map(g => { const e = by.get(g);
+    return `<div class="frow" data-game="${esc(g)}"><img src="${tu(e.last)}" alt=""><div class="fm"><b>${esc(g)}</b><small>${[e.shot ? `スクショ ${e.shot}` : '', e.clip ? `録画 ${e.clip}` : ''].filter(Boolean).join(' · ')} · ${fmtDate(e.last.taken, false)}まで</small></div></div>`; }).join('')}</div>`;
+}
+$('#content').addEventListener('click', e => { const g = e.target.closest('[data-game]'); if (g) navigate('game', g.dataset.game); });
 function drawViewActions() {
   const box = $('#viewActions');
   if (S.view === 'album') {
@@ -1029,6 +1238,15 @@ function drawViewActions() {
     $('#simLevel').onchange = e => { S.simLevel = e.target.value; render(true); };
   } else if (S.view === 'folder') {
     box.innerHTML = '<button class="ghost" data-fa="private" title="フォルダごと、ふだんは出さないようにする">このフォルダを隠す</button>';
+  } else if (S.view === 'smart') {
+    box.innerHTML = `<span class="muted small" title="${esc(smartOf(S.arg)?.q || '')}">条件：${esc(smartOf(S.arg)?.q || '')}</span><button class="ghost" data-ma="cond">条件を変える</button><button class="ghost" data-ma="rename">名前を変える</button><button class="ghost" data-ma="export">書き出す</button><button class="ghost" data-ma="delete">消す</button>`;
+  } else if (S.view === 'captures' || S.view === 'game') {
+    box.innerHTML = `${S.view === 'game' ? `<select id="capKind"><option value="0">スクショと録画</option><option value="1">スクショだけ</option><option value="2">録画だけ</option></select>` : ''}
+      <label class="chk small" title="タイムライン・写真・動画・今日の思い出に、スクショ・録画を出さない（ここと探す・アルバムには出ます）"><input type="checkbox" id="capHide"${S.hideCaps ? ' checked' : ''}> タイムラインに出さない</label>`;
+    if ($('#capKind')) { $('#capKind').value = String(S.capKind || 0); $('#capKind').onchange = e => { S.capKind = +e.target.value; render(true); }; }
+    $('#capHide').onchange = e => { S.hideCaps = e.target.checked; localStorage.setItem('ks.hideCaps', S.hideCaps ? '1' : '0'); renderNav(); };
+  } else if (S.search && !LIST_VIEWS.includes(S.view) && S.view !== 'album') {
+    box.innerHTML = '<button class="ghost" data-ma="fromsearch" title="いまの探す条件に合うものが、自動で入るアルバムを作る">⚡ この条件で自動のアルバム</button>';
   } else box.innerHTML = '';
 }
 $('#viewActions').addEventListener('click', e => { if (e.target.closest('[data-fa="private"]')) privAddFolder(S.arg); });
@@ -1064,8 +1282,46 @@ function drawPriv() {
     ${p.count && (p.shown || !p.pin) ? `<div class="folder-list">${list}</div>` : ''}
     <div class="row">${p.count ? (p.shown ? '<button data-pa="hide" class="primary">また隠す</button>' : '<button data-pa="show">いまだけ見せる</button>') + `<button data-pa="only">${S.privOnly ? '全部を出す' : '隠したフォルダだけ見る'}</button>` : ''}
       <button data-pa="add" class="ghost">＋ 隠すフォルダを足す</button><span class="sp"></span>
-      ${!p.pin || p.shown ? `<button data-pa="pin" class="ghost">${p.pin ? '暗証番号を変える・消す' : '暗証番号を付ける'}</button>` : '<span class="muted">暗証番号あり</span>'}</div>`;
+      ${!p.pin || p.shown ? `<button data-pa="pin" class="ghost">${p.pin ? '暗証番号を変える・消す' : '暗証番号を付ける'}</button>` : '<span class="muted">暗証番号あり</span>'}</div>
+    <h4>自動で隠す</h4>
+    <div class="row"><span>さわらないまま</span><select id="privIdle">${[0, 1, 3, 5, 10, 15, 30, 60].map(n => `<option value="${n}">${n ? n + '分' : 'しない'}</option>`).join('')}</select><span>たったら隠す</span></div>
+    <label class="chk"><input type="checkbox" id="privMin"${p.auto?.minimize ? ' checked' : ''}> 最小化したら隠す</label>
+    <label class="chk"><input type="checkbox" id="privBlur"${p.auto?.blur ? ' checked' : ''}> ほかのアプリに切り替えたら隠す</label>
+    <p class="muted">あわてて隠す：<b>Esc をすばやく 2 回</b>（または Pause キー）で、開いている写真を閉じて、隠したフォルダを隠し、Kasane を最小化します。</p>`;
+  $('#privIdle').value = String(p.auto?.idle ?? 10);
+  const save = () => privAct({ action: 'auto', auto: { idle: +$('#privIdle').value, minimize: $('#privMin').checked, blur: $('#privBlur').checked } });
+  $('#privIdle').onchange = $('#privMin').onchange = $('#privBlur').onchange = save;
 }
+
+// 自動で隠す：さわらないまま決めた分だけたったら・ほかのアプリに切り替えたら（最小化はアプリの側で）
+let lastTouch = Date.now();
+['pointermove', 'pointerdown', 'keydown', 'wheel'].forEach(ev => document.addEventListener(ev, () => { lastTouch = Date.now(); }, { passive: true, capture: true }));
+setInterval(() => {
+  const idle = S.priv?.auto?.idle || 0;
+  if (S.priv?.shown && idle && Date.now() - lastTouch > idle * 60000) { panic(false); toast('しばらくさわらなかったので、隠したフォルダを隠しました'); }
+}, 5000);
+window.addEventListener('blur', () => { if (S.priv?.shown && S.priv.auto?.blur) panic(false); });
+// あわてて隠す（Esc をすばやく 2 回・Pause）：どの画面でも効く
+async function panic(minimize = true) {
+  $$('video').forEach(v => { try { v.pause(); } catch { } });
+  if (!$('#viewer').hidden) { stopSlide(); $('#viewer').hidden = true; $('#vStage').innerHTML = ''; V.temp = false; }
+  ['#ask', '#menu', '#dateDlg', '#exportDlg', '#importDlg', '#propDlg'].forEach(d => { const el = $(d); if (el) el.hidden = true; });
+  if (!$('#settings').hidden) closeSettings();
+  S.sel.clear(); S.privOnly = false;
+  hoverStop();
+  const was = S.priv?.shown;
+  try { S.priv = await api('/api/private', { action: 'panic', minimize }); } catch { }
+  if (was || minimize) { if (SUB_VIEWS.includes(S.view) && S.view !== 'album') navigate('timeline'); await loadMedia(); }
+}
+let escAt = 0;
+document.addEventListener('keydown', e => {
+  if (e.key === 'Pause') { e.preventDefault(); e.stopPropagation(); panic(); return; }
+  if (e.key === 'Escape' && !e.repeat) {
+    const now = Date.now();
+    if (now - escAt < 350) { e.preventDefault(); e.stopPropagation(); escAt = 0; panic(); return; }
+    escAt = now;
+  }
+}, true);
 $('#privBox').addEventListener('click', async e => {
   const r = e.target.closest('[data-prm]');
   if (r) { if (await ask(`「${r.dataset.prm}」を隠すのをやめますか？（ふつうに出るようになります）`, 'やめる')) privAct({ action: 'remove', path: r.dataset.prm }); return; }
@@ -1152,7 +1408,7 @@ function memories() {
   const t = today(), y0 = t.getFullYear(), t0 = new Date(y0, t.getMonth(), t.getDate());
   const pick = days => {
     const out = new Map();
-    for (const x of S.all) {
+    for (const x of capsOut(S.all)) {
       const d = new Date(x.taken * 1000), yr = d.getFullYear();
       if (yr >= y0) continue;
       if (Math.abs((new Date(y0, d.getMonth(), d.getDate()) - t0) / 864e5) > days) continue;
@@ -1388,6 +1644,9 @@ async function poll() {
   } else if (sc.error) html = `読み込めませんでした：${esc(sc.error)}`;
   $('#scanStatus').innerHTML = html;
   watchJobs(st);
+  watchCut(st.cut);
+  $('#propBtn').hidden = !st.proposals; $('#propBtn').textContent = `✦ Claude の変更案（${st.proposals}）`;
+  if (S.priv?.shown && st.priv === false) { await panic(false); return; }   // 最小化などで、アプリの側で隠した
   if (st.ver !== S.ver && (!sc.running || Date.now() - lastLoad > 4000) && $('#viewer').hidden && !S.dragging) {
     lastLoad = Date.now();
     const keep = $('#content').scrollTop;

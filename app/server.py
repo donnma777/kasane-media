@@ -24,6 +24,9 @@ import media
 import portconf
 import similar
 import thumbs
+import videocut
+import captures
+import search
 from library import Library
 from version import VERSION
 
@@ -45,7 +48,7 @@ IMAGE_TYPES = {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'jfif': 'image/jpeg', 
 
 lib = Library(os.path.join(DATA, 'library.db'))
 # アプリ（app.py）から差し替える：フォルダを選ぶ、ウィンドウを前に出す
-hooks = {'pick_folder': None, 'focus': None, 'save_file': None}
+hooks = {'pick_folder': None, 'focus': None, 'save_file': None, 'minimize': None, 'clear_cache': None}
 
 
 class ApiError(Exception):
@@ -57,7 +60,7 @@ class ApiError(Exception):
 def after_scan():
     """読み込みが終わったら：サムネイルを裏で作る・消えたもののサムネイルを片付ける"""
     items = lib.all()
-    thumbs.background(THUMBS, items)
+    thumbs.background(THUMBS, [m for m in items if not is_priv(m)])   # 隠すフォルダの中のものは作り置きしない
     threading.Thread(target=thumbs.clean, args=(THUMBS, {m['id'] for m in items}), daemon=True).start()
 
 
@@ -81,9 +84,33 @@ def dims(m):
 PRIV = {'shown': False}
 
 
+AUTO = {'idle': 10, 'minimize': True, 'blur': False}   # 自動で隠す：さわらない分数（0 で切る）・最小化したら・ほかのアプリに切り替えたら
+
+
 def priv_conf():
     c = lib.get_setting('private') or {}
-    return {'folders': c.get('folders') or [], 'pin': c.get('pin') or '', 'salt': c.get('salt') or ''}
+    return {'folders': c.get('folders') or [], 'pin': c.get('pin') or '', 'salt': c.get('salt') or '',
+            'auto': {**AUTO, **(c.get('auto') or {})}}
+
+
+def is_priv(m, fs=None):
+    """隠すフォルダの中か（見せている・いないに関係なく。サムネイルを残さない・スマホで見るに出さない、の判断）"""
+    fs = priv_conf()['folders'] if fs is None else fs
+    return bool(fs) and _under(m['folder'], fs)
+
+
+def priv_hide(reason=''):
+    if PRIV['shown']:
+        PRIV['shown'] = False
+        lib.bump()
+        return True
+    return False
+
+
+def on_minimized():
+    """窓を最小化したとき（app.py から）"""
+    if priv_conf()['auto']['minimize']:
+        priv_hide('minimize')
 
 
 def _under(folder, fs):
@@ -107,7 +134,7 @@ def _pin_hash(pin, salt):
 
 def priv_status():
     c = priv_conf()
-    return {'shown': PRIV['shown'], 'count': len(c['folders']), 'pin': bool(c['pin']),
+    return {'shown': PRIV['shown'], 'count': len(c['folders']), 'pin': bool(c['pin']), 'auto': c['auto'],
             'folders': c['folders'] if PRIV['shown'] or not c['pin'] else []}   # 暗証番号があるときは、見せるまで名前も出さない
 
 
@@ -118,22 +145,190 @@ def compact():
     folders = sorted({m['folder'] for m in ms})
     fi = {f: i for i, f in enumerate(folders)}
     places, pi = [''], {'': 0}
+    games, gi = [''], {'': 0}
     rows = []
     for m in ms:
         pl = geo.label(m['lat'], m['lon']) if m['lat'] is not None else ''
         if pl not in pi:
             pi[pl] = len(places)
             places.append(pl)
+        cap, game = cap_of(m)
+        if game not in gi:
+            gi[game] = len(games)
+            games.append(game)
         w, h = dims(m)
         rows.append([m['id'], 1 if m['kind'] == 'video' else 0, round(taken(m)), w, h,
                      round(m['duration'] or 0, 1), m['rating'] or 0, m['fav'] or 0, fi[m['folder']], m['name'], m['ext'], m['size'] or 0,
                      m['labels'] or 0, int(m['mtime'] or 0), m['camera'] or '', 1 if m['lat'] is not None else 0,
                      int(m['rotate'] or 0) % 360, pi[pl], 1 if m['taken_user'] else 0, 1 if m['hidden'] else 0,
-                     1 if pfs and _under(m['folder'], pfs) else 0])
+                     1 if pfs and _under(m['folder'], pfs) else 0, cap, gi[game]])
     return {'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'rating', 'fav', 'fi', 'name', 'ext', 'size', 'labels', 'mtime', 'camera', 'gps',
-                       'rot', 'pl', 'fixed', 'hid', 'pv'],
-            'folders': folders, 'places': places, 'rows': rows, 'ver': lib.version, 'roots': lib.folders(), 'albums': lib.albums(),
-            'priv': priv_status()}
+                       'rot', 'pl', 'fixed', 'hid', 'pv', 'cap', 'gm'],
+            'folders': folders, 'places': places, 'games': games, 'rows': rows, 'ver': lib.version, 'roots': lib.folders(), 'albums': lib.albums(),
+            'smart': smart_albums(), 'priv': priv_status()}
+
+
+_cap_cache = {}
+
+
+def cap_of(m):
+    """スクショ・録画の見分け（名前・フォルダ・大きさが同じなら覚えておく）"""
+    w, h = dims(m)
+    k = (m['id'], m['name'], m['folder'], w, h, m['camera'])
+    r = _cap_cache.get(k)
+    if r is None:
+        r = _cap_cache[k] = captures.classify({**m, 'width': w, 'height': h})
+    return r
+
+
+# ---------- 条件で自動のアルバム（探す条件を覚えておく。中身はそのつど探す） ----------
+def smart_albums():
+    return lib.get_setting('smart_albums') or []
+
+
+def smart_act(b):
+    xs = smart_albums()
+    a = b.get('action')
+    name = str(b.get('name') or '').strip()[:80]
+    q = str(b.get('q') or '').strip()[:500]
+    if a == 'create':
+        if not q:
+            raise ApiError(400, '条件を入れてください')
+        sid = max([x['id'] for x in xs] + [0]) + 1
+        xs.append({'id': sid, 'name': name or q, 'q': q, 'created': time.time()})
+    elif a == 'update':
+        x = next((x for x in xs if x['id'] == b.get('id')), None)
+        if not x:
+            raise ApiError(404, 'その自動のアルバムはありません')
+        if name:
+            x['name'] = name
+        if q:
+            x['q'] = q
+        sid = x['id']
+    elif a == 'delete':
+        xs = [x for x in xs if x['id'] != b.get('id')]
+        sid = None
+    else:
+        raise ApiError(400, 'action が違います')
+    lib.set_setting('smart_albums', xs)
+    lib.bump()
+    return {'smart': xs, 'id': sid}
+
+
+# ---------- Claude から（MCP）：見せるのは、非表示・隠すフォルダのものを除いた分だけ ----------
+def agent_items():
+    roots = lib.folders()
+    out = []
+    for m in visible(lib.all(), always=True):
+        if m['hidden']:
+            continue
+        cap, game = cap_of(m)
+        w, h = dims(m)
+        root = next((r for r in roots if _under(m['folder'], [r])), '')
+        out.append({'id': m['id'], 'name': m['name'], 'video': m['kind'] == 'video', 'taken': taken(m), 'w': w, 'h': h,
+                    'dur': round(m['duration'] or 0, 1), 'rating': m['rating'] or 0, 'fav': bool(m['fav']), 'labels': m['labels'],
+                    'place': geo.label(m['lat'], m['lon']) if m['lat'] is not None else '', 'gps': m['lat'] is not None,
+                    'folder': os.path.relpath(m['folder'], os.path.dirname(root)) if root else os.path.basename(m['folder']),
+                    'camera': m['camera'] or '', 'ext': m['ext'], 'size': m['size'] or 0, 'cap': cap, 'game': game,
+                    'sharp': m['sharp'], 'fixed': bool(m['taken_user'])})
+    return out
+
+
+def agent_public(x, albums=None):
+    from datetime import datetime
+    d = {k: x[k] for k in ('id', 'name', 'rating', 'fav', 'labels', 'place', 'folder', 'camera', 'ext')}
+    d['kind'] = 'video' if x['video'] else ('screenshot' if x['cap'] == 1 else 'photo')
+    if x['cap'] == 2:
+        d['kind'] = 'game_clip'
+    d['taken'] = datetime.fromtimestamp(x['taken']).isoformat(timespec='minutes')
+    d['size_px'] = f"{x['w']}x{x['h']}" if x['w'] else ''
+    if x['video']:
+        d['duration_s'] = x['dur']
+    if x['game']:
+        d['game'] = x['game']
+    if x['sharp'] is not None:
+        d['sharpness'] = x['sharp']   # 大きいほどくっきり（ぶれ・ピンぼけは小さい）
+    if albums is not None:
+        d['albums'] = [a['name'] for a in albums if x['id'] in a['items']]
+    return {k: v for k, v in d.items() if v not in ('', [], None)}
+
+
+PROPOSALS = []   # Claude からの変更案（アプリで承認したものだけ反映）
+
+
+def propose(b):
+    changes = b.get('changes') or []
+    if not isinstance(changes, list) or not changes:
+        raise ApiError(400, 'changes が空です')
+    ok_ids = {x['id'] for x in agent_items()}
+    clean = []
+    for ch in changes[:200]:
+        op = ch.get('op')
+        ids = [int(i) for i in (ch.get('ids') or []) if str(i).isdigit() and int(i) in ok_ids][:5000]
+        if op == 'labels':
+            add = [str(x).strip()[:40] for x in ch.get('add') or [] if str(x).strip()]
+            rm = [str(x).strip()[:40] for x in ch.get('remove') or [] if str(x).strip()]
+            if ids and (add or rm):
+                clean.append({'op': op, 'ids': ids, 'add': add, 'remove': rm})
+        elif op == 'rating':
+            if ids:
+                clean.append({'op': op, 'ids': ids, 'rating': max(0, min(5, int(ch.get('rating') or 0)))})
+        elif op == 'fav':
+            if ids:
+                clean.append({'op': op, 'ids': ids, 'fav': bool(ch.get('fav'))})
+        elif op == 'album':
+            name = str(ch.get('name') or '').strip()[:80]
+            if ids and name:
+                clean.append({'op': op, 'ids': ids, 'name': name})
+        elif op == 'smart':
+            name, q = str(ch.get('name') or '').strip()[:80], str(ch.get('q') or '').strip()[:500]
+            if q:
+                clean.append({'op': op, 'name': name or q, 'q': q})
+        else:
+            raise ApiError(400, f'op が違います: {op}（labels・rating・fav・album・smart）')
+    if not clean:
+        raise ApiError(400, '反映できる変更がありません（id が見つからない・中身が空）')
+    pid = (max([p['id'] for p in PROPOSALS] + [0]) + 1)
+    PROPOSALS.append({'id': pid, 'at': time.time(), 'title': str(b.get('title') or 'Claude からの変更案')[:120],
+                      'note': str(b.get('note') or '')[:1000], 'changes': clean, 'status': 'pending'})
+    del PROPOSALS[:-50]
+    lib.bump()
+    return {'id': pid, 'status': 'pending', 'changes': len(clean),
+            'message': 'Kasane の画面に変更案を出しました。ユーザーが承認すると反映されます（proposal_status で確かめられます）'}
+
+
+def decide(b):
+    p = next((p for p in PROPOSALS if p['id'] == b.get('id')), None)
+    if not p or p['status'] != 'pending':
+        raise ApiError(404, 'その変更案はありません')
+    if not b.get('accept'):
+        p['status'] = 'rejected'
+        lib.bump()
+        return p
+    skip = set(b.get('skip') or [])
+    ok_ids = {x['id'] for x in agent_items()}
+    done = []
+    for i, ch in enumerate(p['changes']):
+        if i in skip:
+            continue
+        ids = [x for x in ch.get('ids', []) if x in ok_ids]
+        if ch['op'] == 'labels':
+            lib.edit_labels(ids, add=ch['add'], remove=ch['remove'])
+        elif ch['op'] == 'rating':
+            lib.set_user(ids, {'rating': ch['rating']})
+        elif ch['op'] == 'fav':
+            lib.set_user(ids, {'fav': 1 if ch['fav'] else 0})
+        elif ch['op'] == 'album':
+            a = next((a for a in lib.albums() if a['name'] == ch['name']), None)
+            aid = a['id'] if a else lib.album_create(ch['name'])
+            lib.album_add(aid, ids)
+        elif ch['op'] == 'smart':
+            smart_act({'action': 'create', 'name': ch['name'], 'q': ch['q']})
+        done.append(i)
+    p['status'] = 'accepted' if len(done) == len(p['changes']) else 'partly'
+    p['applied'] = done
+    lib.bump()
+    return p
 
 
 def ensure_library_folder(p):
@@ -236,6 +431,13 @@ class Handler(BaseHTTPRequestHandler):
                 c['folders'] = [f for f in c['folders'] if not _under(f, [p])] + [p]   # 中のフォルダは外側にまとめる
                 lib.set_setting('private', c)
                 lib.bump()
+                # 前に作ったサムネイルを消す（ファイルと、画面のキャッシュ）
+                thumbs.purge(THUMBS, [m['id'] for m in lib.all() if _under(m['folder'], [p])])
+                if hooks['clear_cache']:
+                    try:
+                        hooks['clear_cache']()
+                    except Exception as e:
+                        print('キャッシュを消せませんでした:', e)
         elif a == 'remove':
             if locked:
                 raise ApiError(403, '先に「見せる」で暗証番号を入れてください')
@@ -249,8 +451,19 @@ class Handler(BaseHTTPRequestHandler):
             PRIV['shown'] = True
             lib.bump()
         elif a == 'hide':
-            PRIV['shown'] = False
-            lib.bump()
+            priv_hide()
+        elif a == 'panic':   # あわてて隠す：隠して、最小化
+            priv_hide()
+            if b.get('minimize', True) and hooks['minimize']:
+                try:
+                    hooks['minimize']()
+                except Exception as e:
+                    print('最小化できませんでした:', e)
+        elif a == 'auto':
+            au = b.get('auto') or {}
+            c['auto'] = {'idle': max(0, min(240, int(au.get('idle', c['auto']['idle']) or 0))),
+                         'minimize': bool(au.get('minimize', c['auto']['minimize'])), 'blur': bool(au.get('blur', c['auto']['blur']))}
+            lib.set_setting('private', c)
         elif a == 'pin':
             if locked:
                 raise ApiError(403, '先に「見せる」で暗証番号を入れてください')
@@ -330,7 +543,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/status':
             return self._json({'version': VERSION, 'folders': lib.folders(), 'scan': media.STATE, 'thumbs': thumbs.status(),
                                'ver': lib.version, 'pick': bool(hooks['pick_folder']), 'export': export.STATE,
-                               'import': {k: v for k, v in importer.STATE.items()}, 'similar': similar.STATE})
+                               'import': {k: v for k, v in importer.STATE.items()}, 'similar': similar.STATE,
+                               'cut': videocut.STATE, 'proposals': sum(p['status'] == 'pending' for p in PROPOSALS),
+                               'priv': PRIV['shown']})
         if path == '/api/media':
             return self._json(compact())
         m = re.fullmatch(r'/api/media/(\d+)', path)
@@ -345,7 +560,13 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r'/(thumb|preview)/(\d+)', path)
         if m:
             d = self._media(m.group(2))
-            p = thumbs.get(THUMBS, d, 't' if m.group(1) == 'thumb' else 'p')
+            kind = 't' if m.group(1) == 'thumb' else 'p'
+            if is_priv(d):   # 隠すフォルダの中：ファイルにもブラウザのキャッシュにも残さない
+                b = thumbs.jpeg(d, kind)
+                if not b:
+                    raise ApiError(404, 'サムネイルを作れませんでした')
+                return self._send(200, b, 'image/jpeg', {'Cache-Control': 'no-store'})
+            p = thumbs.get(THUMBS, d, kind)
             if not p:
                 raise ApiError(404, 'サムネイルを作れませんでした')
             return self._file(p, 'image/jpeg', 'max-age=31536000, immutable')
@@ -353,7 +574,7 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             d = self._media(m.group(1))
             ctype = (VIDEO_TYPES if d['kind'] == 'video' else IMAGE_TYPES).get(d['ext'], 'application/octet-stream')
-            return self._file(d['path'], ctype, 'max-age=3600')
+            return self._file(d['path'], ctype, 'no-store' if is_priv(d) else 'max-age=3600')
         if path == '/api/labels':
             return self._json({'labels': labels_all()})
         if path == '/api/dups':
@@ -361,7 +582,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/similar':
             # 前に調べたことがあれば（指紋が DB にあれば）、増えた分だけ裏で調べ足す
             if not similar.STATE['running'] and similar.pending(lib) and (similar.STATE['ran'] or similar.has_any(lib)):
-                similar.start(lib, THUMBS)
+                similar.start(lib, THUMBS, is_priv)
             st = dict(similar.STATE)
             st['ran'] = st['ran'] or similar.has_any(lib)
             st['groups'] = similar.groups(lib, arg('level', '2')) if not st['running'] else []
@@ -377,6 +598,67 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(LAN.status())
         if path == '/api/private':
             return self._json(priv_status())
+        if path == '/api/cut':
+            return self._json({**videocut.STATE, 'available': videocut.available()})
+        if path == '/api/proposals':
+            return self._json({'proposals': [p for p in PROPOSALS if p['status'] == 'pending']})
+        if path == '/api/mcp':
+            import mcp_setup
+            return self._json({**mcp_setup.status(), 'images': bool((lib.get_setting('agent') or {}).get('images'))})
+        if path.startswith('/api/agent/'):
+            return self._agent_get(path[len('/api/agent/'):], arg)
+        raise ApiError(404, 'not found')
+
+    def _agent_get(self, what, arg):
+        """Claude（MCP）から読むところ。非表示・隠すフォルダのものは、見せているときも出さない"""
+        items = agent_items()
+        if what == 'overview':
+            from collections import Counter
+            from datetime import datetime
+            years = Counter(datetime.fromtimestamp(x['taken']).year for x in items)
+            labels = Counter(l for x in items for l in x['labels'])
+            places = Counter(x['place'] for x in items if x['place'])
+            games = Counter(x['game'] for x in items if x['game'])
+            vis = {x['id'] for x in items}
+            return self._json({'total': len(items), 'photos': sum(not x['video'] for x in items), 'videos': sum(x['video'] for x in items),
+                               'screenshots': sum(x['cap'] == 1 for x in items), 'game_clips': sum(x['cap'] == 2 for x in items),
+                               'favorites': sum(x['fav'] for x in items), 'years': dict(sorted(years.items())),
+                               'labels': dict(labels.most_common(100)), 'places': dict(places.most_common(50)), 'games': dict(games.most_common(50)),
+                               'albums': [{'name': a['name'], 'count': len([i for i in a['items'] if i in vis])} for a in lib.albums()],
+                               'smart_albums': [{'name': x['name'], 'condition': x['q']} for x in smart_albums()]})
+        if what == 'search':
+            f = search.make_filter(arg('q'))
+            hit = [x for x in items if f(x)]
+            sort = arg('sort', 'new')
+            key = {'new': lambda x: -x['taken'], 'old': lambda x: x['taken'], 'rating': lambda x: (-x['rating'], -x['taken']),
+                   'blurry': lambda x: (x['sharp'] if x['sharp'] is not None else 1e9), 'sharp': lambda x: -(x['sharp'] or 0),
+                   'size': lambda x: -x['size']}.get(sort, lambda x: -x['taken'])
+            hit.sort(key=key)
+            off, lim = max(0, int(arg('offset', '0') or 0)), max(1, min(500, int(arg('limit', '50') or 50)))
+            albums = lib.albums()
+            return self._json({'total': len(hit), 'offset': off, 'items': [agent_public(x, albums) for x in hit[off:off + lim]]})
+        if what == 'media':
+            want = [int(i) for i in arg('ids').split(',') if i.strip().isdigit()][:500]
+            by = {x['id']: x for x in items}
+            albums = lib.albums()
+            return self._json({'items': [agent_public(by[i], albums) for i in want if i in by], 'missing': [i for i in want if i not in by]})
+        m = re.fullmatch(r'thumb/(\d+)', what)
+        if m:
+            if not (lib.get_setting('agent') or {}).get('images'):
+                raise ApiError(403, '写真を見せる設定がオフです（Kasane の設定 →「Claude から操作」でオンにできます）')
+            mid = int(m.group(1))
+            if mid not in {x['id'] for x in items}:
+                raise ApiError(404, '見つかりません')
+            b = thumbs.jpeg(lib.get(mid), 't')   # ファイルには残さない
+            if not b:
+                raise ApiError(404, 'サムネイルを作れませんでした')
+            return self._send(200, b, 'image/jpeg', {'Cache-Control': 'no-store'})
+        m = re.fullmatch(r'proposal/(\d+)', what)
+        if m:
+            p = next((p for p in PROPOSALS if p['id'] == int(m.group(1))), None)
+            if not p:
+                raise ApiError(404, 'その変更案はありません')
+            return self._json({'id': p['id'], 'status': p['status'], 'applied': p.get('applied')})
         raise ApiError(404, 'not found')
 
     # ---------- 変える ----------
@@ -418,6 +700,61 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'ok': True})
         if path == '/api/private':
             return self._json(self._private(b))
+        if path == '/api/smart':
+            return self._json(smart_act(b))
+        if path == '/api/agent/propose':
+            return self._json(propose(b))
+        if path == '/api/proposals/decide':
+            return self._json(decide(b))
+        if path == '/api/agent/settings':
+            c = lib.get_setting('agent') or {}
+            if 'images' in b:
+                c['images'] = bool(b['images'])
+            lib.set_setting('agent', c)
+            return self._json({'images': bool(c.get('images'))})
+        if path == '/api/mcp/register':
+            import mcp_setup
+            try:
+                if b.get('target') == 'desktop':
+                    mcp_setup.desktop_set(bool(b.get('on')))
+                elif b.get('target') == 'code':
+                    mcp_setup.code_set(bool(b.get('on')))
+                else:
+                    raise ApiError(400, 'target は desktop か code')
+            except RuntimeError as e:
+                raise ApiError(400, str(e))
+            return self._json(mcp_setup.status())
+        if path == '/api/cut':
+            m = self._media(b.get('id') or 0)
+            if m['kind'] != 'video':
+                raise ApiError(400, '動画ではありません')
+            if not videocut.available():
+                raise ApiError(400, 'この PC では切り出せません（Windows の動画編集の部品がありません）')
+            st, en = float(b.get('start') or 0), float(b.get('end') or 0)
+            if not (0 <= st < en):
+                raise ApiError(400, '始めと終わりを決めてください')
+
+            def done(dst, src=m, st=st):
+                row = media.read_meta(dst, os.stat(dst))
+                lib.upsert([row])
+                k = lib.known().get(dst)
+                if k:
+                    lib.set_user([k[0]], {'taken_user': taken(src) + st})   # 撮った日は元の動画の、切り出したところの時刻
+                    if src['labels']:
+                        lib.edit_labels([k[0]], add=src['labels'])
+                    if src['rotate']:
+                        lib.set_user([k[0]], {'rotate': src['rotate']})
+                    videocut.STATE['new_id'] = k[0]
+            try:
+                ok = videocut.start(m, st, en, done)
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            if not ok:
+                raise ApiError(409, 'ほかの動画を切り出しています')
+            return self._json({'ok': True})
+        if path == '/api/cut/cancel':
+            videocut.cancel()
+            return self._json({'ok': True})
         if path == '/api/hide':
             lib.set_user(ids(), {'hidden': 1 if b.get('hidden') else 0})
             return self._json({'ok': True})
@@ -509,7 +846,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, 'unknown action')
             return self._json({'albums': lib.albums()})
         if path == '/api/similar/start':
-            return self._json({'ok': similar.start(lib, THUMBS)})
+            return self._json({'ok': similar.start(lib, THUMBS, is_priv)})
         if path == '/api/export/start':
             ms = lib.many(ids())
             if not ms:

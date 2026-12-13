@@ -1,3 +1,12 @@
 pywebview>=5.0
 pillow>=10
 comtypes>=1.2
+# 動画の切り出し（Windows の動画編集のしくみ）
+winrt-Windows.Foundation>=3.0
+winrt-Windows.Foundation.Collections>=3.0
+winrt-Windows.Media.Core>=3.0
+winrt-Windows.Media.Editing>=3.0
+winrt-Windows.Media.MediaProperties>=3.0
+winrt-Windows.Media.Transcoding>=3.0
+winrt-Windows.Storage>=3.0
+winrt-Windows.Storage.Streams>=3.0
