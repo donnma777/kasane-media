@@ -236,3 +236,7 @@ button.tiny { padding: 1px 6px; font-size: 12px; }
 .selbar b { white-space: nowrap; }
 @media (max-width: 1400px) { .selbar [data-sa="rotate"], .selbar [data-sa="date"] { display: none; } }
 @media (max-width: 1150px) { .selbar [data-sa="all"] { display: none; } }
+.priv-badge { white-space: nowrap; font-size: 12px; padding: 4px 10px; border-radius: 14px; background: #4a2d14; color: #ffc58a; border: 1px solid #7a4a1f; }
+.priv-badge:hover { background: #5c3818; }
+#privBox p { margin: 6px 0; }
+#askText { white-space: pre-wrap; }

@@ -25,6 +25,7 @@ function ask(text, okLabel = 'OK', input = null) {
   return new Promise(res => {
     const d = $('#ask'); $('#askText').textContent = text; $('#askYes').textContent = okLabel;
     const inp = $('#askInput'); inp.hidden = input === null;
+    inp.type = input?.password ? 'password' : 'text';
     if (input !== null) { inp.value = input.value || ''; inp.placeholder = input.placeholder || ''; $('#askList').innerHTML = (input.list || []).map(x => `<option value="${esc(x)}">`).join(''); inp.setAttribute('list', 'askList'); }
     d.hidden = false; (input !== null ? inp : $('#askYes')).focus();
     const done = v => { d.hidden = true; $('#askYes').onclick = $('#askNo').onclick = inp.onkeydown = null; res(v); };
@@ -61,6 +62,7 @@ function fromRows(r) {
   S.byId = new Map(S.all.map(m => [m.id, m]));   // 非表示のものも入れておく（非表示中の画面・戻すときに使う）
   splitHidden();
   S.ver = r.ver;
+  S.priv = r.priv || { shown: false, count: 0, pin: false, folders: [] };
 }
 // 非表示にしたものは S.all（ふつうの画面・探す・思い出・場所など）から外して、S.hid へ
 function splitHidden() {
@@ -173,7 +175,12 @@ function navigate(view, arg = null) {
   render(true);
 }
 
+function drawPrivBadge() {
+  const b = $('#privBadge');
+  b.hidden = !(S.priv?.shown && S.priv.count);
+}
 function renderNav() {
+  drawPrivBadge();
   const parent = { folder: 'folders', album: 'albums', place: 'places' }[S.view] || S.view;
   $$('#nav [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === parent));
   $('#nAlb').textContent = S.albums.length || '';
@@ -580,6 +587,16 @@ function renderFolders(c) {
   c.innerHTML = `<div class="flist">${html || '<div class="empty"><p>見つかりませんでした。</p></div>'}</div>`;
 }
 $('#content').addEventListener('click', e => { const f = e.target.closest('[data-folder]'); if (f) navigate('folder', f.dataset.folder); });
+$('#content').addEventListener('contextmenu', e => {
+  const f = e.target.closest('[data-folder]'); if (!f) return;
+  e.preventDefault();
+  const p = f.dataset.folder;
+  showMenu(e.clientX, e.clientY, [
+    { label: '開く', fn: () => navigate('folder', p) },
+    { label: 'このフォルダを隠す…', fn: () => privAddFolder(p) },
+    { label: 'エクスプローラーで開く', fn: () => { const m = S.all.find(x => x.folder === p); if (m) api('/api/reveal', { id: m.id }); } },
+  ]);
+});
 
 // ---------- 同じファイル ----------
 let dupTimer;
@@ -827,6 +844,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'Delete' && S.sel.size) trashIds(selIds());
   else if (e.key === 'f' && e.ctrlKey) { e.preventDefault(); $('#search').focus(); }
   else if (e.key.toLowerCase() === 'b' && e.ctrlKey) { e.preventDefault(); toggleSide(); }
+  else if (e.key.toLowerCase() === 'h' && e.ctrlKey && e.shiftKey) { e.preventDefault(); S.priv.shown ? privHide() : privShow(); }
   else if (e.key.toLowerCase() === 'h' && !e.ctrlKey && S.sel.size && G.spacer) setHidden(selIds(), S.view !== 'hidden');
   else if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !$('#btnMode').hidden) setMode(S.mode === 'list' ? 'grid' : 'list');
 });
@@ -886,6 +904,7 @@ async function drawSettings() {
   $('#folderList').innerHTML = st.folders.map(f => `<div><span>${esc(f)}</span><button class="ghost" data-frm="${esc(f)}">外す</button></div>`).join('') || '<p class="muted">まだありません。</p>';
   $('#folderPath').hidden = $('#btnAddPath').hidden = st.pick;
   drawLan(await api('/api/lan'));
+  drawPriv();
 }
 async function addFolder(path = '') {
   try {
@@ -992,8 +1011,62 @@ function drawViewActions() {
     box.innerHTML = `<select id="simLevel" title="どのくらい似ていたら組にするか"><option value="1">きびしめ</option><option value="2">ふつう</option><option value="3">ゆるめ</option></select>`;
     $('#simLevel').value = S.simLevel || '2';
     $('#simLevel').onchange = e => { S.simLevel = e.target.value; render(true); };
+  } else if (S.view === 'folder') {
+    box.innerHTML = '<button class="ghost" data-fa="private" title="フォルダごと、ふだんは出さないようにする">このフォルダを隠す</button>';
   } else box.innerHTML = '';
 }
+$('#viewActions').addEventListener('click', e => { if (e.target.closest('[data-fa="private"]')) privAddFolder(S.arg); });
+
+// ---------- 隠すフォルダ（フォルダごと。いまだけ見せる／また隠す） ----------
+async function privAct(body) {
+  try { S.priv = await api('/api/private', body); } catch (e) { toast(e.message, true); return false; }
+  await loadMedia();
+  if (!$('#settings').hidden) drawPriv();
+  return true;
+}
+async function privAddFolder(p) {
+  const name = p ? p.split('\\').pop() : '';
+  if (p && !await ask(`フォルダ「${name}」を隠しますか？\n中の写真・動画（下のフォルダも）を、タイムライン・探す・思い出・アルバム・スマホで見る画面などに出さなくなります。ファイルはそのままです。\n見るときは 設定 →「隠すフォルダ」→「いまだけ見せる」（または Ctrl+Shift+H）。`, '隠す')) return;
+  if (await privAct({ action: 'add', path: p || '' })) {
+    if (S.view === 'folder' && p && (S.arg === p || S.arg.toLowerCase().startsWith(p.toLowerCase() + '\\')) && !S.priv.shown) navigate('folders');
+    toast(S.priv.shown ? 'フォルダを隠す設定にしました（いまは見せています。Ctrl+Shift+H で隠す）' : 'フォルダを隠しました');
+  }
+}
+async function privShow() {
+  if (!S.priv.count) { toast('隠すフォルダはまだありません（フォルダの一覧で右クリック →「このフォルダを隠す」）'); return; }
+  let pin = '';
+  if (S.priv.pin) { pin = await ask('暗証番号', '見せる', { password: true }); if (pin === null) return; }
+  if (await privAct({ action: 'show', pin })) toast('隠したフォルダを見せています（Ctrl+Shift+H でまた隠す）');
+}
+async function privHide() {
+  if (await privAct({ action: 'hide' })) { if (S.view === 'folder' && !S.all.some(x => x.folder.toLowerCase().startsWith(S.arg.toLowerCase()))) navigate('folders'); toast('隠したフォルダをまた隠しました'); }
+}
+function drawPriv() {
+  const p = S.priv, box = $('#privBox');
+  const list = p.folders.map(f => `<div><span>${esc(f)}</span><button class="ghost" data-prm="${esc(f)}">外す</button></div>`).join('');
+  box.innerHTML = `<p>${p.count ? `${p.count}個のフォルダを隠す設定です。いまは<b>${p.shown ? '見せています' : '隠しています'}</b>。` : 'まだありません。フォルダの一覧で右クリック →「このフォルダを隠す」か、下のボタンから足せます。'}</p>
+    ${p.count && (p.shown || !p.pin) ? `<div class="folder-list">${list}</div>` : ''}
+    <div class="row">${p.count ? (p.shown ? '<button data-pa="hide" class="primary">また隠す</button>' : '<button data-pa="show">いまだけ見せる</button>') : ''}
+      <button data-pa="add" class="ghost">＋ 隠すフォルダを足す</button><span class="sp"></span>
+      ${!p.pin || p.shown ? `<button data-pa="pin" class="ghost">${p.pin ? '暗証番号を変える・消す' : '暗証番号を付ける'}</button>` : '<span class="muted">暗証番号あり</span>'}</div>`;
+}
+$('#privBox').addEventListener('click', async e => {
+  const r = e.target.closest('[data-prm]');
+  if (r) { if (await ask(`「${r.dataset.prm}」を隠すのをやめますか？（ふつうに出るようになります）`, 'やめる')) privAct({ action: 'remove', path: r.dataset.prm }); return; }
+  const a = e.target.closest('[data-pa]')?.dataset.pa;
+  if (a === 'show') privShow();
+  else if (a === 'hide') privHide();
+  else if (a === 'add') {
+    if (S.canPick) privAct({ action: 'add', path: '' });
+    else { const v = await ask('隠すフォルダの場所', '足す', { placeholder: 'C:\\Users\\…' }); if (v) privAct({ action: 'add', path: v }); }
+  } else if (a === 'pin') {
+    const v = await ask(S.priv.pin ? '新しい暗証番号（空にすると暗証番号なし）' : '暗証番号（4 文字以上。忘れると、隠したフォルダを見るには設定を消すしかありません）', '決める', { password: true });
+    if (v === null) return;
+    if (v) { const v2 = await ask('もう一度', '決める', { password: true }); if (v2 === null) return; if (v2 !== v) { toast('暗証番号が合いません', true); return; } }
+    if (await privAct({ action: 'pin', pin: v })) toast(v ? '暗証番号を決めました' : '暗証番号を消しました');
+  }
+});
+$('#privBadge').onclick = () => privHide();
 $('#viewActions').addEventListener('click', async e => {
   const a = e.target.closest('[data-aa]')?.dataset.aa;
   const al = albumOf(S.arg);

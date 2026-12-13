@@ -39,6 +39,10 @@ class Library:
             self.conn.execute('CREATE TABLE IF NOT EXISTS imported (key TEXT PRIMARY KEY, dest TEXT, at REAL)')
         self.version = 0   # 変わるたびに増やす（画面が読み直すかどうか）
 
+    def bump(self):   # 見せるものが変わった（隠すフォルダなど）
+        with self.lock:
+            self.version += 1
+
     # ---------- 設定 ----------
     def get_setting(self, key, default=None):
         with self.lock:

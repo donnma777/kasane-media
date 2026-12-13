@@ -41,6 +41,7 @@
       <div class="ttl"><b id="viewTitle">タイムライン</b><small id="viewSub"></small></div>
       <div id="viewActions" class="vact"></div>
       <span class="sp"></span>
+      <button id="privBadge" class="priv-badge" hidden title="押すとまた隠す（Ctrl+Shift+H）">隠したフォルダを表示中 ✕</button>
       <input id="search" type="search" placeholder="探す（名前・2024-05・label:旅行・★4・動画 など）" autocomplete="off">
       <select id="groupBy" title="まとめ方"><option value="day">日ごと</option><option value="month">月ごと</option><option value="year">年ごと</option></select>
       <button id="btnSort" class="ghost" title="並び順">新しい順</button>
@@ -108,6 +109,9 @@
       <div class="lan-qr"><canvas id="lanQr" width="180" height="180"></canvas><div><p id="lanUrl" class="mono"></p><p id="lanErr" class="err-text"></p>
         <button id="lanNew" class="ghost">QR コードを作り直す（前の QR は使えなくなる）</button></div></div>
     </div>
+    <h3>隠すフォルダ</h3>
+    <p class="muted">人に見られたくないフォルダを、フォルダごと出さないようにします（1 枚ずつの「非表示」とは別）。隠しているあいだは、タイムライン・探す・思い出・アルバム・場所・スマホで見る画面のどこにも出ません。見るときは「いまだけ見せる」か Ctrl+Shift+H。アプリを開き直すと、また隠れます。スマホで見る画面には、見せているときも出しません。</p>
+    <div id="privBox"></div>
     <h3>このアプリについて</h3>
     <p class="muted">Kasane（重）<span id="verText"></span> — 写真・動画をこの PC の中だけで整理します。★・お気に入り・ラベル・アルバム・回転・直した日付は Kasane の中に覚え、元のファイルには書きません。</p>
     <p class="muted">地名のデータ：GeoNames（CC BY 4.0）をもとにしています。</p>

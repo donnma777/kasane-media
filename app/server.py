@@ -1,5 +1,7 @@
 """Kasane（重）の中身：写真・動画のライブラリと、画面（ブラウザの画面）に返す API。
 この PC の中だけ（127.0.0.1）で待つ。ほかのサイトから書き換えられないように、Host と X-MP を確かめる。"""
+import hashlib
+import hmac
 import json
 import mimetypes
 import os
@@ -73,9 +75,45 @@ def dims(m):
     return (h, w) if int(m['rotate'] or 0) % 180 == 90 else (w, h)
 
 
+# ---------- 隠すフォルダ（フォルダごと。いまだけ見せる／また隠す。1 枚ずつの「非表示」とは別） ----------
+# 隠しているあいだは、中の写真・動画を画面にもサムネイルにも出さない。見せている状態はアプリを開き直すと隠すに戻る。
+# スマホで見る画面には、見せているときも出さない。
+PRIV = {'shown': False}
+
+
+def priv_conf():
+    c = lib.get_setting('private') or {}
+    return {'folders': c.get('folders') or [], 'pin': c.get('pin') or '', 'salt': c.get('salt') or ''}
+
+
+def _under(folder, fs):
+    n = os.path.normcase(os.path.join(folder or '', ''))
+    return any(n.startswith(os.path.normcase(os.path.join(f, ''))) for f in fs)
+
+
+def private_folders(always=False):
+    """いま隠しているフォルダ（always：見せていても隠すもの＝スマホで見る画面用）"""
+    return priv_conf()['folders'] if always or not PRIV['shown'] else []
+
+
+def visible(ms, always=False):
+    fs = private_folders(always)
+    return [m for m in ms if not _under(m['folder'], fs)] if fs else list(ms)
+
+
+def _pin_hash(pin, salt):
+    return hashlib.pbkdf2_hmac('sha256', str(pin).encode('utf-8'), bytes.fromhex(salt), 200000).hex()
+
+
+def priv_status():
+    c = priv_conf()
+    return {'shown': PRIV['shown'], 'count': len(c['folders']), 'pin': bool(c['pin']),
+            'folders': c['folders'] if PRIV['shown'] or not c['pin'] else []}   # 暗証番号があるときは、見せるまで名前も出さない
+
+
 def compact():
     """画面に渡す一覧（数万件でも軽いように、決まった順の並びで）"""
-    ms = lib.all()
+    ms = visible(lib.all())
     folders = sorted({m['folder'] for m in ms})
     fi = {f: i for i, f in enumerate(folders)}
     places, pi = [''], {'': 0}
@@ -92,7 +130,8 @@ def compact():
                      int(m['rotate'] or 0) % 360, pi[pl], 1 if m['taken_user'] else 0, 1 if m['hidden'] else 0])
     return {'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'rating', 'fav', 'fi', 'name', 'ext', 'size', 'labels', 'mtime', 'camera', 'gps',
                        'rot', 'pl', 'fixed', 'hid'],
-            'folders': folders, 'places': places, 'rows': rows, 'ver': lib.version, 'roots': lib.folders(), 'albums': lib.albums()}
+            'folders': folders, 'places': places, 'rows': rows, 'ver': lib.version, 'roots': lib.folders(), 'albums': lib.albums(),
+            'priv': priv_status()}
 
 
 def ensure_library_folder(p):
@@ -179,9 +218,53 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self._dispatch(True)
 
+    def _private(self, b):
+        """隠すフォルダ：add（足す）・remove（外す）・show（いまだけ見せる）・hide（また隠す）・pin（暗証番号を決める・消す）"""
+        a = b.get('action')
+        c = priv_conf()
+        locked = c['pin'] and not PRIV['shown']
+        if a == 'add':
+            p = (b.get('path') or '').strip()
+            if not p and hooks['pick_folder']:
+                p = hooks['pick_folder']() or ''
+            if not p:
+                return priv_status()
+            p = os.path.abspath(p)
+            if not _under(p, c['folders']):
+                c['folders'] = [f for f in c['folders'] if not _under(f, [p])] + [p]   # 中のフォルダは外側にまとめる
+                lib.set_setting('private', c)
+                lib.bump()
+        elif a == 'remove':
+            if locked:
+                raise ApiError(403, '先に「見せる」で暗証番号を入れてください')
+            c['folders'] = [f for f in c['folders'] if f != b.get('path')]
+            lib.set_setting('private', c)
+            lib.bump()
+        elif a == 'show':
+            if c['pin'] and not hmac.compare_digest(_pin_hash(b.get('pin') or '', c['salt']), c['pin']):
+                time.sleep(1)
+                raise ApiError(403, '暗証番号が違います')
+            PRIV['shown'] = True
+            lib.bump()
+        elif a == 'hide':
+            PRIV['shown'] = False
+            lib.bump()
+        elif a == 'pin':
+            if locked:
+                raise ApiError(403, '先に「見せる」で暗証番号を入れてください')
+            pin = str(b.get('pin') or '').strip()
+            if pin and not (4 <= len(pin) <= 32):
+                raise ApiError(400, '暗証番号は 4〜32 文字にしてください')
+            c['salt'] = secrets.token_hex(16) if pin else ''
+            c['pin'] = _pin_hash(pin, c['salt']) if pin else ''
+            lib.set_setting('private', c)
+        else:
+            raise ApiError(400, 'action が違います')
+        return priv_status()
+
     def _media(self, mid):
         m = lib.get(mid)
-        if not m:
+        if not m or not visible([m]):   # 隠しているフォルダの中のものは出さない
             raise ApiError(404, '見つかりません')
         return m
 
@@ -290,6 +373,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(importer.STATE)
         if path == '/api/lan':
             return self._json(LAN.status())
+        if path == '/api/private':
+            return self._json(priv_status())
         raise ApiError(404, 'not found')
 
     # ---------- 変える ----------
@@ -329,6 +414,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/rate':
             lib.set_user(ids(), {'rating': max(0, min(5, int(b.get('rating') or 0)))})
             return self._json({'ok': True})
+        if path == '/api/private':
+            return self._json(self._private(b))
         if path == '/api/hide':
             lib.set_user(ids(), {'hidden': 1 if b.get('hidden') else 0})
             return self._json({'ok': True})
@@ -570,7 +657,7 @@ class LanView:
     def shown(self):
         """見せる写真・動画（並べる順）とアルバム"""
         c = self.conf()
-        ms = [m for m in lib.all() if not m['hidden']]   # 非表示にしたものは見せない
+        ms = [m for m in visible(lib.all(), always=True) if not m['hidden']]   # 非表示・隠すフォルダのものは見せない
         vis = {m['id'] for m in ms}
         albums = [{**a, 'items': [i for i in a['items'] if i in vis], 'cover': a['cover'] if a['cover'] in vis else None} for a in lib.albums() if c['scope'] != 'albums' or a['id'] in c['albums']]
         if c['scope'] == 'fav':
