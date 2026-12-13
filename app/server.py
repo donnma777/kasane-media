@@ -108,6 +108,23 @@ def priv_hide(reason=''):
     return False
 
 
+# スマホで隠したものを開いている間の合言葉（メモリだけ。PC のアプリを閉じれば消える）
+MSESS = {}            # sid → 最後に使った時刻
+MSESS_TTL = 600       # 10 分さわらなければまた隠す
+MFAIL = {'n': 0, 'until': 0}
+
+
+def m_unlocked(sid):
+    if not sid or not (LAN.conf()['priv'] and priv_conf()['pin']):
+        return False
+    t = MSESS.get(sid)
+    if not t or time.time() - t > MSESS_TTL:
+        MSESS.pop(sid, None)
+        return False
+    MSESS[sid] = time.time()
+    return True
+
+
 def on_minimized():
     """窓を最小化したとき（app.py から）"""
     if priv_conf()['auto']['minimize']:
@@ -453,8 +470,9 @@ class Handler(BaseHTTPRequestHandler):
             lib.bump()
         elif a == 'hide':
             priv_hide()
-        elif a == 'panic':   # あわてて隠す：隠して、最小化
+        elif a == 'panic':   # あわてて隠す：隠して、最小化（スマホで開いているのも閉じる）
             priv_hide()
+            MSESS.clear()
             if b.get('minimize', True) and hooks['minimize']:
                 try:
                     hooks['minimize']()
@@ -910,7 +928,7 @@ class LanView:
         self.lock = threading.Lock()
 
     def conf(self):
-        return {'on': False, 'host': '', 'port': LAN_PORT, 'token': '', 'scope': 'all', 'albums': [], 'download': False, 'upload': False,
+        return {'on': False, 'host': '', 'port': LAN_PORT, 'token': '', 'scope': 'all', 'albums': [], 'download': False, 'upload': False, 'priv': False,
                 **(lib.get_setting('lan_view') or {})}
 
     @staticmethod
@@ -936,7 +954,7 @@ class LanView:
     def status(self):
         c = self.conf()
         url = f"http://{c['host']}:{c['port']}/m?k={c['token']}" if c['host'] and c['token'] else ''
-        return {**{k: c[k] for k in ('on', 'host', 'port', 'scope', 'albums', 'download', 'upload')}, 'url': url,
+        return {**{k: c[k] for k in ('on', 'host', 'port', 'scope', 'albums', 'download', 'upload', 'priv')}, 'url': url,
                 'running': self.server is not None, 'error': self.error, 'addresses': self.addresses()}
 
     def start(self):
@@ -983,6 +1001,12 @@ class LanView:
             c['download'] = bool(body['download'])
         if 'upload' in body:
             c['upload'] = bool(body['upload'])
+        if 'priv' in body:
+            if body['priv'] and not priv_conf()['pin']:
+                raise ApiError(400, '先に「隠すフォルダ」の暗証番号を決めてください')
+            c['priv'] = bool(body['priv'])
+            if not c['priv']:
+                MSESS.clear()
         if 'on' in body:
             c['on'] = bool(body['on'])
         if c['on'] and not c['host']:
@@ -996,10 +1020,12 @@ class LanView:
             self.start()
         return self.status()
 
-    def shown(self):
-        """見せる写真・動画（並べる順）とアルバム"""
+    def shown(self, unlocked=False):
+        """見せる写真・動画（並べる順）とアルバム。unlocked：暗証番号を入れたあと（隠すフォルダ・非表示のものも出す）"""
         c = self.conf()
-        ms = [m for m in visible(lib.all(), always=True) if not m['hidden']]   # 非表示・隠すフォルダのものは見せない
+        everything = lib.all()
+        ms = [m for m in visible(everything, always=True) if not m['hidden']]   # 非表示・隠すフォルダのものは見せない
+        secret = [m for m in everything if m['hidden'] or is_priv(m)] if unlocked else []
         vis = {m['id'] for m in ms}
         albums = [{**a, 'items': [i for i in a['items'] if i in vis], 'cover': a['cover'] if a['cover'] in vis else None} for a in lib.albums() if c['scope'] != 'albums' or a['id'] in c['albums']]
         if c['scope'] == 'fav':
@@ -1011,6 +1037,12 @@ class LanView:
             keep = {m['id'] for m in ms}
             albums = [{**a, 'items': [i for i in a['items'] if i in keep]} for a in albums]
             albums = [a for a in albums if a['items']]
+        if secret:   # 隠したものは、見せる範囲（お気に入りだけ等）に関係なく出す
+            ms = ms + secret
+            vis = {m['id'] for m in ms}
+            albums = [{**a, 'items': [i for i in a['items'] if i in vis]} for a in lib.albums() if c['scope'] != 'albums' or a['id'] in c['albums']]
+            if c['scope'] == 'fav':
+                albums = [a for a in albums if a['items']]
         return ms, albums
 
 
@@ -1022,16 +1054,38 @@ class MobileHandler(Handler):
     画面のほかは合言葉（k）がないと何も返さない。Kasane のふつうの画面・API は出さない"""
     def _check(self, write):
         url = urlparse(self.path)
-        if write and not (url.path == '/m/upload' and LAN.conf()['upload']):
-            raise ApiError(403, '見るだけです')   # 書き込めるのは「スマホから送る」をオンにしたときの /m/upload だけ
+        c = LAN.conf()
+        if write and not (url.path == '/m/upload' and c['upload'] or url.path in ('/m/unlock', '/m/lock') and c['priv']):
+            raise ApiError(403, '見るだけです')   # 書き込めるのは「スマホから送る」の /m/upload と、隠したものを開く・閉じるだけ
         if not write and url.path in ('/', '/m', '/static/icon.png', '/m.webmanifest'):
             return
-        key = str(self.headers.get('X-Kasane-Key') or (parse_qs(url.query).get('k') or [''])[0])
-        c = LAN.conf()
+        qs = parse_qs(url.query)
+        key = str(self.headers.get('X-Kasane-Key') or (qs.get('k') or [''])[0])
         if not (c['token'] and secrets.compare_digest(key, c['token'])):
             raise ApiError(403, '合言葉が違います（QR コードを読み直してください）')
+        self.sid = str(self.headers.get('X-Kasane-Unlock') or (qs.get('u') or [''])[0])
+        self.unlocked = m_unlocked(self.sid)
 
     def route_post(self, path, q):
+        if path == '/m/unlock':
+            if time.time() < MFAIL['until']:
+                raise ApiError(429, f"まちがいが続いたので、{int(MFAIL['until'] - time.time()) // 60 + 1} 分待ってください")
+            pc = priv_conf()
+            if not pc['pin']:
+                raise ApiError(400, 'PC で暗証番号が決まっていません')
+            if not hmac.compare_digest(_pin_hash(str(self._body().get('pin') or ''), pc['salt']), pc['pin']):
+                MFAIL['n'] += 1
+                if MFAIL['n'] >= 5:
+                    MFAIL.update(n=0, until=time.time() + 300)
+                time.sleep(1)
+                raise ApiError(403, '暗証番号が違います')
+            MFAIL['n'] = 0
+            sid = secrets.token_urlsafe(18)
+            MSESS[sid] = time.time()
+            return self._json({'ok': True, 'u': sid, 'ttl': MSESS_TTL})
+        if path == '/m/lock':
+            MSESS.pop(self.sid, None)
+            return self._json({'ok': True})
         if path != '/m/upload':
             raise ApiError(403, '見るだけです')
         from urllib.parse import unquote
@@ -1122,7 +1176,7 @@ class MobileHandler(Handler):
             return self._json({'name': 'Kasane', 'short_name': 'Kasane', 'start_url': '/m', 'display': 'standalone',
                                'background_color': '#121318', 'theme_color': '#121318',
                                'icons': [{'src': '/static/icon.png', 'sizes': '256x256', 'type': 'image/png'}]})
-        ms, albums = LAN.shown()
+        ms, albums = LAN.shown(self.unlocked)
         if path == '/m/zip':
             if not LAN.conf()['download']:
                 raise ApiError(403, '元のファイルは保存できない設定です')
@@ -1156,9 +1210,10 @@ class MobileHandler(Handler):
                 w, h = dims(m)
                 rows.append([m['id'], 1 if m['kind'] == 'video' else 0, round(taken(m)), w, h, round(m['duration'] or 0, 1),
                              m['fav'] or 0, int(m['mtime'] or 0), int(m['rotate'] or 0) % 360,
-                             1 if ('.' + m['ext']) in media.PLAYABLE else 0, dix[rel]])
-            return self._json({'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'fav', 'mtime', 'rot', 'play', 'dir'], 'rows': rows, 'dirs': dirs,
-                               'upload': LAN.conf()['upload'],
+                             1 if ('.' + m['ext']) in media.PLAYABLE else 0, dix[rel], 1 if m['hidden'] or is_priv(m) else 0])
+            c = LAN.conf()
+            return self._json({'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'fav', 'mtime', 'rot', 'play', 'dir', 'sec'], 'rows': rows, 'dirs': dirs,
+                               'upload': c['upload'], 'privok': bool(c['priv'] and priv_conf()['pin']), 'unlocked': self.unlocked,
                                'albums': [{'id': a['id'], 'name': a['name'], 'cover': a['cover'], 'items': a['items']} for a in albums],
                                'download': LAN.conf()['download'], 'ver': lib.version})
         m = re.fullmatch(r'/m/(thumb|preview|file)/(\d+)', path)
@@ -1171,10 +1226,16 @@ class MobileHandler(Handler):
                 if d['kind'] != 'video' and not LAN.conf()['download']:
                     raise ApiError(403, '元のファイルは保存できない設定です')
                 ctype = (VIDEO_TYPES if d['kind'] == 'video' else IMAGE_TYPES).get(d['ext'], 'application/octet-stream')
+                cache = 'no-store' if is_priv(d) else 'max-age=3600'
                 if (q.get('dl') or [''])[0]:
                     from urllib.parse import quote
-                    return self._file(d['path'], ctype, 'max-age=3600', {'Content-Disposition': f"attachment; filename*=UTF-8''{quote(d['name'])}"})
-                return self._file(d['path'], ctype, 'max-age=3600')
+                    return self._file(d['path'], ctype, cache, {'Content-Disposition': f"attachment; filename*=UTF-8''{quote(d['name'])}"})
+                return self._file(d['path'], ctype, cache)
+            if is_priv(d):   # 隠すフォルダの中：作り置きもスマホのキャッシュにも残さない
+                b = thumbs.jpeg(d, 't' if m.group(1) == 'thumb' else 'p')
+                if not b:
+                    raise ApiError(404, 'サムネイルを作れませんでした')
+                return self._send(200, b, 'image/jpeg', {'Cache-Control': 'no-store'})
             p = thumbs.get(THUMBS, d, 't' if m.group(1) == 'thumb' else 'p')   # 作り直した JPEG（位置の情報は入らない）
             if not p:
                 raise ApiError(404, 'サムネイルを作れませんでした')

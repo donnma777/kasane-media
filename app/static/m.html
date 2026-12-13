@@ -15,11 +15,11 @@ html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; background: var(--bg3); border: 0; border-radius: 8px; padding: 8px 14px; }
 [hidden] { display: none !important; }
-header { position: sticky; top: 0; z-index: 5; background: #121318ee; backdrop-filter: blur(8px); display: flex; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; }
+header { position: sticky; top: 0; z-index: 5; background: #121318ee; backdrop-filter: blur(8px); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; }
 header img { width: 26px; height: 26px; }
 header .tt { font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tabs { display: flex; gap: 4px; }
-.tabs button { padding: 6px 10px; background: transparent; color: var(--muted); }
+.tabs { display: flex; gap: 4px; order: 9; width: 100%; }
+.tabs button { flex: 1; white-space: nowrap; padding: 6px 4px; background: transparent; color: var(--muted); }
 .tabs button.on { background: var(--bg3); color: var(--text); }
 #back { padding: 4px 12px; font-size: 20px; background: transparent; }
 .mh { padding: 14px 12px 6px; font-weight: 700; }
@@ -67,6 +67,14 @@ body.selecting main { padding-bottom: 70px; }
 #up { position: fixed; left: 12px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 30; background: var(--bg2); border-radius: 12px; padding: 12px 14px; box-shadow: 0 6px 24px #0008; }
 #up .bar { height: 6px; border-radius: 3px; background: var(--bg3); margin-top: 8px; overflow: hidden; }
 #up .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+#pinDlg { position: fixed; inset: 0; z-index: 40; background: #000a; display: grid; place-items: center; padding: 24px; }
+#pinDlg form { background: var(--bg2); border-radius: 14px; padding: 18px; width: min(100%, 320px); display: grid; gap: 12px; }
+#pinDlg input { font: inherit; font-size: 22px; letter-spacing: .3em; text-align: center; background: var(--bg3); color: var(--text); border: 0; border-radius: 8px; padding: 10px; }
+#pinDlg .err { color: #ff8a8a; font-size: 13px; min-height: 1em; }
+#pinDlg .row { display: flex; gap: 8px; justify-content: flex-end; }
+#pinDlg .go { background: var(--accent); color: #fff; }
+.grid .c .s { position: absolute; right: 4px; top: 3px; font-size: 12px; text-shadow: 0 0 3px #000; }
+#btnLock.open { background: #ff6b8a33; }
 .allsave { display: flex; justify-content: flex-end; padding: 8px 12px 4px; }
 </style>
 </head>
@@ -75,11 +83,12 @@ body.selecting main { padding-bottom: 70px; }
   <button id="back" hidden>‹</button>
   <img src="/static/icon.png" alt="" id="logo">
   <span class="tt" id="title">Kasane</span>
-  <div class="tabs" id="tabs"><button data-tab="photos" class="on">写真</button><button data-tab="albums" id="tabAlb">アルバム</button><button data-tab="dirs">フォルダ</button></div>
-  <div id="tools"><button class="hb" id="btnUp" hidden title="スマホから送る">＋</button><button class="hb" id="btnSel" hidden>選ぶ</button></div>
+  <div class="tabs" id="tabs"><button data-tab="photos" class="on">写真</button><button data-tab="albums" id="tabAlb">アルバム</button><button data-tab="dirs">フォルダ</button><button data-tab="sec" id="tabSec" hidden>隠し</button></div>
+  <div id="tools"><button class="hb" id="btnLock" hidden title="隠したものを開く">🔒</button><button class="hb" id="btnUp" hidden title="スマホから送る">＋</button><button class="hb" id="btnSel" hidden>選ぶ</button></div>
 </header>
 <input type="file" id="upFile" accept="image/*,video/*" multiple hidden>
 <div id="selBar" hidden><span id="selN">0件</span><button id="selAll">全部</button><button class="go" id="selSave">保存（ZIP）</button><button id="selEnd">やめる</button></div>
+<div id="pinDlg" hidden><form id="pinForm"><b>隠したものを開く</b><small style="color:var(--muted)">PC の Kasane で決めた暗証番号</small><input type="password" id="pinIn" inputmode="numeric" autocomplete="off"><div class="err" id="pinErr"></div><div class="row"><button type="button" id="pinNo">やめる</button><button class="go">開く</button></div></form></div>
 <div id="up" hidden><div id="upMsg"></div><div class="bar"><i id="upBar"></i></div></div>
 <main id="main"><p class="msg">読み込んでいます…</p></main>
 <div id="viewer" hidden>
@@ -96,8 +105,11 @@ const WD = ['日', '月', '火', '水', '木', '金', '土'];
 const qk = new URLSearchParams(location.search).get('k');
 if (qk) { localStorage.setItem('kasane.key', qk); history.replaceState(null, '', '/m'); }
 const KEY = localStorage.getItem('kasane.key') || '';
-const K = 'k=' + encodeURIComponent(KEY);
-const S = { all: [], byId: new Map(), albums: [], tab: 'photos', album: null, dir: '', list: [], i: -1, download: false, upload: false, sel: null };
+const K0 = 'k=' + encodeURIComponent(KEY);
+// 隠したものを開いている間の合言葉（タブを閉じれば消える）
+let U = sessionStorage.getItem('kasane.u') || '';
+const K = { toString: () => K0 + (U ? '&u=' + encodeURIComponent(U) : '') };
+const S = { privok: false, unlocked: false, all: [], byId: new Map(), albums: [], tab: 'photos', album: null, dir: '', list: [], i: -1, download: false, upload: false, sel: null };
 const tu = m => `/m/thumb/${m.id}?${K}&v=${m.mtime}_${m.rot}`;
 const pu = m => `/m/preview/${m.id}?${K}&v=${m.mtime}_${m.rot}`;
 const fu = (m, dl) => `/m/file/${m.id}?${K}${dl ? '&dl=1' : ''}`;
@@ -114,10 +126,15 @@ async function load(keep) {
   } catch (e) { $('#main').innerHTML = `<p class="msg">開けませんでした：${esc(e.message)}<br>PC の Kasane が開いていて、同じ Wi-Fi につないでいるか確かめてください。</p>`; return; }
   const ix = Object.fromEntries(r.fields.map((f, i) => [f, i]));
   const dirs = r.dirs || [];
-  S.all = r.rows.map(a => ({ id: a[ix.id], video: !!a[ix.video], taken: a[ix.taken], w: a[ix.w], h: a[ix.h], dur: a[ix.dur], fav: !!a[ix.fav], mtime: a[ix.mtime], rot: a[ix.rot], play: !!a[ix.play], dir: dirs[a[ix.dir]] || '' }));
+  S.all = r.rows.map(a => ({ id: a[ix.id], video: !!a[ix.video], taken: a[ix.taken], w: a[ix.w], h: a[ix.h], dur: a[ix.dur], fav: !!a[ix.fav], mtime: a[ix.mtime], rot: a[ix.rot], play: !!a[ix.play], dir: dirs[a[ix.dir]] || '', sec: !!a[ix.sec] }));
   S.all.sort((a, b) => b.taken - a.taken);
   S.byId = new Map(S.all.map(m => [m.id, m]));
-  S.albums = r.albums; S.download = r.download; S.upload = !!r.upload;
+  S.albums = r.albums; S.download = r.download; S.upload = !!r.upload; S.privok = !!r.privok; S.unlocked = !!r.unlocked;
+  if (U && !S.unlocked) { U = ''; sessionStorage.removeItem('kasane.u'); }   // 時間が過ぎた・PC で閉じた
+  $('#btnLock').hidden = !S.privok; $('#btnLock').textContent = S.unlocked ? '🔓' : '🔒'; $('#btnLock').classList.toggle('open', S.unlocked);
+  $('#btnLock').title = S.unlocked ? '隠したものを閉じる' : '隠したものを開く';
+  $('#tabSec').hidden = !S.unlocked;
+  if (S.tab === 'sec' && !S.unlocked) S.tab = 'photos';
   $('#tabAlb').hidden = !S.albums.length;
   if (S.tab === 'albums' && !S.albums.length) S.tab = 'photos';
   if (S.album && !S.albums.some(a => a.id === S.album)) S.album = null;
@@ -164,19 +181,21 @@ function fill(el) {
   if (el.dataset.done) return;
   el.dataset.done = 1; el.style.minHeight = '';
   const a = +el.dataset.from, b = +el.dataset.to;
-  el.innerHTML = S.list.slice(a, b).map((m, k) => `<div class="c" data-i="${a + k}"><img loading="lazy" src="${tu(m)}" alt="" onerror="this.remove()">${m.video ? `<span class="v">▶ ${dur(m.dur)}</span>` : ''}${m.fav ? '<span class="f">♥</span>' : ''}</div>`).join('');
+  el.innerHTML = S.list.slice(a, b).map((m, k) => `<div class="c" data-i="${a + k}"><img loading="lazy" src="${tu(m)}" alt="" onerror="this.remove()">${m.video ? `<span class="v">▶ ${dur(m.dur)}</span>` : ''}${m.fav ? '<span class="f">♥</span>' : ''}${m.sec ? '<span class="s">🔒</span>' : ''}</div>`).join('');
 }
 function show(keep) {
   const main = $('#main'), y = scrollY;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
   const deep = !!S.album || S.tab === 'dirs' && !!S.dir;
   $('#back').hidden = !deep; $('#logo').hidden = deep;
-  $('#title').style.visibility = S.tab === 'dirs' && !S.album ? 'hidden' : '';   // フォルダはパンくずで場所がわかる
   if (S.album) {
     const a = S.albums.find(x => x.id === S.album);
     $('#title').textContent = a.name;
     const list = a.items.map(id => S.byId.get(id)).filter(Boolean);
     main.innerHTML = (S.download && list.length ? `<div class="allsave"><button id="albSave">全部保存（ZIP・${list.length}件）</button></div>` : '') + grid(list, false);
+  } else if (S.tab === 'sec') {
+    $('#title').textContent = '隠したもの';
+    main.innerHTML = grid(S.all.filter(m => m.sec), true);
   } else if (S.tab === 'dirs') {
     $('#title').textContent = S.dir ? S.dir.split('/').pop() : 'フォルダ';
     main.innerHTML = folderView();
@@ -227,6 +246,37 @@ $('#selEnd').onclick = () => { S.sel = null; selPaint(); };
 $('#selAll').onclick = () => { const all = S.list.every(m => S.sel.has(m.id)); S.list.forEach(m => all ? S.sel.delete(m.id) : S.sel.add(m.id)); selPaint(); };
 $('#selSave').onclick = () => { if (S.sel.size) save('ids=' + [...S.sel].join(',')); };
 new MutationObserver(() => { if (S.sel) selPaint(); }).observe($('#main'), { childList: true, subtree: true });
+
+// 隠したもの：暗証番号で開く。閉じる・ほかのアプリに切り替える・10 分さわらないとまた隠れる
+$('#btnLock').onclick = () => {
+  if (S.unlocked) { lock(); return; }
+  $('#pinErr').textContent = ''; $('#pinIn').value = ''; $('#pinDlg').hidden = false; $('#pinIn').focus();
+};
+$('#pinNo').onclick = () => { $('#pinDlg').hidden = true; };
+$('#pinForm').onsubmit = async e => {
+  e.preventDefault();
+  const res = await fetch('/m/unlock', { method: 'POST', headers: { 'X-Kasane-Key': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: $('#pinIn').value }) }).catch(() => null);
+  const r = res ? await res.json().catch(() => ({})) : { error: 'つながりませんでした' };
+  if (!res?.ok) { $('#pinErr').textContent = r.error || 'うまくいきませんでした'; $('#pinIn').select(); return; }
+  U = r.u; sessionStorage.setItem('kasane.u', U);
+  $('#pinDlg').hidden = true; $('#pinIn').value = '';
+  await load(true);
+};
+function lock(quiet) {
+  if (!U) return;
+  fetch('/m/lock', { method: 'POST', keepalive: true, headers: { 'X-Kasane-Key': KEY, 'X-Kasane-Unlock': U } }).catch(() => {});
+  U = ''; sessionStorage.removeItem('kasane.u');
+  // すぐ画面から消す（アプリの切り替え画面に残さない）
+  S.all = S.all.filter(m => !m.sec); S.byId = new Map(S.all.map(m => [m.id, m])); S.unlocked = false;
+  if (S.tab === 'sec') S.tab = 'photos';
+  closeViewer();
+  if (!quiet) load(true); else show(true);
+}
+let relock = false;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && U) { relock = true; lock(true); }
+  else if (!document.hidden && relock) { relock = false; load(true); }
+});
 
 // スマホから送る：1つずつ送って、終わったら一覧を読み直す
 $('#btnUp').onclick = () => $('#upFile').click();

@@ -1647,6 +1647,7 @@ function drawLan(st) {
   $('#lanAlbums').innerHTML = S.albums.map(a => `<label class="chk"><input type="checkbox" data-lan-album="${a.id}"${st.albums.includes(a.id) ? ' checked' : ''}> ${esc(a.name)}</label>`).join('') || '<p class="muted">アルバムがまだありません。</p>';
   $('#lanDl').checked = st.download;
   $('#lanUp').checked = st.upload;
+  $('#lanPriv').checked = st.priv;
   $('#lanUrl').textContent = st.running ? st.url : '';
   $('#lanErr').textContent = st.error || '';
   const cv = $('#lanQr'), g = cv.getContext('2d');
@@ -1661,6 +1662,7 @@ $$('[name=lanScope]').forEach(r => { r.onchange = () => setLan({ scope: r.value 
 $('#lanAlbums').onchange = () => setLan({ albums: $$('[data-lan-album]:checked').map(x => +x.dataset.lanAlbum) });
 $('#lanDl').onchange = e => setLan({ download: e.target.checked });
 $('#lanUp').onchange = e => setLan({ upload: e.target.checked });
+$('#lanPriv').onchange = async e => { if (e.target.checked && !S.priv?.pin) { e.target.checked = false; toast('先に「隠すフォルダ」の暗証番号を決めてください', true); return; } setLan({ priv: e.target.checked }); };
 $('#lanNew').onclick = async () => { if (await ask('QR コードを作り直しますか？（前の QR コードで開いていたスマホは見られなくなります）', '作り直す')) setLan({ new_token: true }); };
 
 // ---------- 読み込みの様子（裏で読み込んでいるあいだは、ときどき一覧を読み直す） ----------
