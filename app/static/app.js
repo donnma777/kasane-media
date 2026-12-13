@@ -769,6 +769,8 @@ function drawViewerBar() {
   const m = S.list[V.i]; if (!m) return;
   $('#vName').textContent = m.name;
   $('#vDate').textContent = `${fmtDate(m.taken)}${m.place ? '　' + m.place : ''}　${V.i + 1} / ${S.list.length}`;
+  $('#viewer').classList.toggle('outside', m.id < 0);
+  if (m.id < 0) $('#vDate').insertAdjacentHTML('beforeend', '<span class="v-out" title="エクスプローラーから開いたファイル。★・ラベルなどは付けられません">ライブラリの外</span>');
   $('[data-va="rotate"]').hidden = m.video;
   $('[data-va="cut"]').hidden = !m.video;
   if (!m.video && !$('#vCut').hidden) cutClose();
@@ -858,9 +860,10 @@ $('#vInfo').addEventListener('click', e => { const b = e.target.closest('[data-l
 $('#viewer').addEventListener('click', async e => {
   const st = e.target.closest('[data-vstar]');
   const m = S.list[V.i];
-  if (st && m) { const n = +st.dataset.vstar; setRating([m.id], m.rating === n ? 0 : n); return; }
+  if (st && m && m.id >= 0) { const n = +st.dataset.vstar; setRating([m.id], m.rating === n ? 0 : n); return; }
   const a = e.target.closest('[data-va]')?.dataset.va;
   if (!a || !m) return;
+  if (m.id < 0 && !['close', 'prev', 'next', 'slide', 'info', 'open', 'reveal'].includes(a)) return;   // ライブラリの外：見るだけ
   if (a === 'close') closeViewer();
   else if (a === 'prev') next(-1);
   else if (a === 'next') next(1);
@@ -899,11 +902,11 @@ document.addEventListener('keydown', e => {
   const dlg = ['#dateDlg', '#exportDlg', '#importDlg'].find(d => !$(d).hidden);
   if (dlg) { if (e.key === 'Escape') $(dlg).hidden = true; return; }
   if (!$('#viewer').hidden) {
-    const m = S.list[V.i];
+    const m0 = S.list[V.i], m = m0?.id >= 0 ? m0 : null;   // ライブラリの外のものは、★・回転などのキーを効かせない
     if (e.key === 'Escape') { closeViewer(); render(!G.spacer); }
     else if (e.key === 'ArrowRight') next(1);
     else if (e.key === 'ArrowLeft') next(-1);
-    else if (e.key === ' ' && !m?.video) { e.preventDefault(); V.slide ? stopSlide() : startSlide(); }
+    else if (e.key === ' ' && !m0?.video) { e.preventDefault(); V.slide ? stopSlide() : startSlide(); }
     else if (e.key.toLowerCase() === 'f' && m) toggleFav([m.id]);
     else if (e.key.toLowerCase() === 'i') $('[data-va="info"]').click();
     else if (/^[0-5]$/.test(e.key) && m) setRating([m.id], +e.key);
@@ -986,6 +989,34 @@ async function drawSettings() {
   drawLan(await api('/api/lan'));
   drawPriv();
   drawMcp();
+  drawFreg();
+}
+// ---------- エクスプローラーから開く ----------
+async function drawFreg() {
+  let st; try { st = await api('/api/filereg'); } catch { return; }
+  $('#fregBox').innerHTML = `<div class="row"><span>${st.registered ? (st.moved ? '登録してあります（前の場所の Kasane を指しています。登録し直してください）' : '登録してあります') : 'まだ登録していません'}</span><span class="sp"></span>
+    ${st.registered ? `${st.moved ? '<button data-freg="1" class="primary">登録し直す</button>' : ''}<button data-freg="0">外す</button>` : '<button data-freg="1" class="primary">登録する</button>'}</div>`;
+}
+$('#fregBox').onclick = async e => {
+  const b = e.target.closest('[data-freg]'); if (!b) return;
+  try { await api('/api/filereg', { on: b.dataset.freg === '1' }); toast(b.dataset.freg === '1' ? 'エクスプローラーから開けるようにしました' : 'エクスプローラーの登録を外しました'); }
+  catch (er) { toast(er.message, true); }
+  drawFreg();
+};
+// エクスプローラーで開いたファイルを大きく見る（ライブラリにあればその前後と、外ならそのフォルダの中と）
+async function takeOpen() {
+  let r; try { r = await api('/api/open-files/take', {}); } catch { return; }
+  const q = r.requests.at(-1); if (!q) return;
+  if (q.error) { toast(q.error, true); return; }
+  if (!$('#viewer').hidden) closeViewer();
+  if (q.items) { openViewerList(q.items, Math.max(0, q.items.findIndex(x => x.id === q.id))); return; }
+  let m = S.byId.get(q.id);
+  if (!m) { await loadMedia(); m = S.byId.get(q.id); }
+  if (!m) { toast('見つかりませんでした（読み込み直しているところかもしれません）', true); return; }
+  const list = S.all.filter(x => x.folder === m.folder);
+  if (!list.includes(m)) list.push(m);
+  list.sort((a, b) => a.name.localeCompare(b.name, 'ja', { numeric: true }));
+  openViewerList(list, list.indexOf(m));
 }
 
 // ---------- Claude から操作（MCP の登録・変更案） ----------
@@ -1689,6 +1720,7 @@ async function poll() {
   $('#scanStatus').innerHTML = html;
   watchJobs(st);
   watchCut(st.cut);
+  if (st.open && S.ver) takeOpen();
   $('#propBtn').hidden = !st.proposals; $('#propBtn').textContent = `✦ Claude の変更案（${st.proposals}）`;
   if (S.priv?.shown && st.priv === false) { await panic(false); return; }   // 最小化などで、アプリの側で隠した
   if (st.ver !== S.ver && (!sc.running || Date.now() - lastLoad > 4000) && $('#viewer').hidden && !S.dragging) {

@@ -349,6 +349,94 @@ def decide(b):
     return p
 
 
+# ---------- エクスプローラーから開く（「プログラムから開く」・右クリック） ----------
+# ライブラリの外のファイルは、マイナスの番号で一時的に見せる（ライブラリには入れない。アプリを閉じれば消える）
+EXT = {}          # id（マイナス）→ 行
+EXT_BY_PATH = {}
+OPEN = {'queue': [], 'last': 0.0}
+EXT_LIMIT = 3000
+
+
+def _ext_row(path, full=False):
+    key = os.path.normcase(path)
+    mid = EXT_BY_PATH.get(key)
+    if mid is None:
+        mid = EXT_BY_PATH[key] = -(len(EXT_BY_PATH) + 1)
+    old = EXT.get(mid)
+    if old and (not full or old.get('_full')):
+        return old
+    st = os.stat(path)
+    if full:
+        meta = media.read_meta(path, st)
+    else:   # 同じフォルダのほかのもの：開くまで中は読まない（何千あっても待たせない）
+        ext = os.path.splitext(path)[1].lower()
+        meta = {'path': path, 'folder': os.path.dirname(path), 'name': os.path.basename(path), 'ext': ext.lstrip('.'),
+                'kind': media.kind_of(path), 'size': st.st_size, 'mtime': st.st_mtime, 'taken': st.st_mtime, 'taken_src': 'file',
+                'width': 0, 'height': 0, 'duration': 0, 'camera': '', 'lat': None, 'lon': None}
+    row = {'added': None, 'fav': 0, 'hash': None, 'hash_key': None, 'hidden': 0, 'labels': [], 'missing': 0, 'phash': None,
+           'phash_key': None, 'rating': 0, 'rotate': 0, 'sharp': None, 'taken_user': None, **meta, 'id': mid, '_full': full}
+    EXT[mid] = row
+    return row
+
+
+def _ext_item(m):
+    """画面に渡す形（compact の 1 行を名前つきにしたもの）"""
+    w, h = dims(m)
+    return {'id': m['id'], 'video': m['kind'] == 'video', 'taken': round(taken(m)), 'w': w, 'h': h, 'dur': round(m['duration'] or 0, 1),
+            'rating': 0, 'fav': False, 'folder': m['folder'], 'name': m['name'], 'ext': m['ext'], 'size': m['size'] or 0, 'labels': [],
+            'mtime': int(m['mtime'] or 0), 'camera': m['camera'] or '', 'gps': m['lat'] is not None, 'rot': 0, 'place': '',
+            'fixed': False, 'hidden': False, 'priv': False, 'cap': 0, 'game': '', 'outside': True}
+
+
+def open_paths(paths):
+    """エクスプローラーから開かれた：最初のファイルを大きく見る。同じ時に選んで開いた 2 つ目からは数えない
+    （エクスプローラーはファイルごとに別々にアプリを起動するため）"""
+    paths = [os.path.abspath(p) for p in paths if os.path.isfile(p) and media.kind_of(p)]
+    if not paths:
+        return {'ok': False, 'error': '写真・動画のファイルではありません'}
+    now = time.time()
+    if now - OPEN['last'] < 2:
+        OPEN['last'] = now
+        return {'ok': True, 'skipped': True}
+    OPEN['last'] = now
+    p = paths[0]
+    k = lib.known().get(p)
+    m = lib.get(k[0]) if k else None
+    if m and not m['missing']:
+        if not visible([m]):
+            req = {'error': '隠すフォルダの中のファイルです。「いまだけ見せる」にしてから開いてください'}
+        else:
+            req = {'id': m['id']}
+    else:
+        folder = os.path.dirname(p)
+        try:
+            names = sorted((n for n in os.listdir(folder) if media.kind_of(n)), key=lambda n: n.lower())
+        except OSError:
+            names = [os.path.basename(p)]
+        i = next((j for j, n in enumerate(names) if os.path.normcase(os.path.join(folder, n)) == os.path.normcase(p)), 0)
+        lo = max(0, i - EXT_LIMIT // 2)
+        items = []
+        for n in names[lo:lo + EXT_LIMIT]:
+            fp = os.path.join(folder, n)
+            try:
+                items.append(_ext_item(_ext_row(fp, full=os.path.normcase(fp) == os.path.normcase(p))))
+            except OSError:
+                pass
+        me = EXT_BY_PATH.get(os.path.normcase(p))
+        req = {'id': me, 'items': items, 'folder': folder}
+    OPEN['queue'].append(req)
+    if hooks['focus']:
+        hooks['focus']()
+    return {'ok': True}
+
+
+def filereg_conf():
+    import filereg
+    exts = sorted(media.PHOTO_EXTS | media.VIDEO_EXTS)
+    return filereg.FileReg('Kasane', 'Kasane.Media', 'Kasane の写真・動画', os.path.join(STATIC, 'icon.ico'),
+                           filereg.launch_command(ROOT, BASE, 'Kasane.exe'), exts, [('open', 'Kasane で開く', 'open')])
+
+
 def ensure_library_folder(p):
     """p（取り込み先）が読み込むフォルダに入っていなければ足す"""
     n = os.path.normcase(os.path.join(os.path.abspath(p), ''))
@@ -498,6 +586,13 @@ class Handler(BaseHTTPRequestHandler):
         return priv_status()
 
     def _media(self, mid):
+        if int(mid) < 0:   # エクスプローラーから開いた、ライブラリの外のファイル
+            m = EXT.get(int(mid))
+            if not m:
+                raise ApiError(404, '見つかりません')
+            if not m['_full']:
+                m = _ext_row(m['path'], full=True)
+            return m
         m = lib.get(mid)
         if not m or not visible([m]):   # 隠しているフォルダの中のものは出さない
             raise ApiError(404, '見つかりません')
@@ -565,23 +660,26 @@ class Handler(BaseHTTPRequestHandler):
                                'ver': lib.version, 'pick': bool(hooks['pick_folder']), 'export': export.STATE,
                                'import': {k: v for k, v in importer.STATE.items()}, 'similar': similar.STATE,
                                'cut': videocut.STATE, 'proposals': sum(p['status'] == 'pending' for p in PROPOSALS),
-                               'priv': PRIV['shown']})
+                               'priv': PRIV['shown'], 'open': bool(OPEN['queue'])})
         if path == '/api/media':
             return self._json(compact())
-        m = re.fullmatch(r'/api/media/(\d+)', path)
+        if path == '/api/filereg':
+            return self._json(filereg_conf().status())
+        m = re.fullmatch(r'/api/media/(-?\d+)', path)
         if m:
-            d = self._media(m.group(1))
+            d = {**self._media(m.group(1))}
+            d.pop('_full', None)
             d['playable'] = ('.' + d['ext']) in media.PLAYABLE
             d['preview'] = ('.' + d['ext']) in media.NEEDS_PREVIEW
             d['place'] = geo.label(d['lat'], d['lon']) if d['lat'] is not None else ''
             d['width'], d['height'] = dims(d)
             d.pop('phash', None)
             return self._json(d)
-        m = re.fullmatch(r'/(thumb|preview)/(\d+)', path)
+        m = re.fullmatch(r'/(thumb|preview)/(-?\d+)', path)
         if m:
             d = self._media(m.group(2))
             kind = 't' if m.group(1) == 'thumb' else 'p'
-            if is_priv(d):   # 隠すフォルダの中：ファイルにもブラウザのキャッシュにも残さない
+            if is_priv(d) or d['id'] < 0:   # ライブラリの外のものも、作り置きしない   # 隠すフォルダの中：ファイルにもブラウザのキャッシュにも残さない
                 b = thumbs.jpeg(d, kind)
                 if not b:
                     raise ApiError(404, 'サムネイルを作れませんでした')
@@ -590,7 +688,7 @@ class Handler(BaseHTTPRequestHandler):
             if not p:
                 raise ApiError(404, 'サムネイルを作れませんでした')
             return self._file(p, 'image/jpeg', 'max-age=31536000, immutable')
-        m = re.fullmatch(r'/file/(\d+)', path)
+        m = re.fullmatch(r'/file/(-?\d+)', path)
         if m:
             d = self._media(m.group(1))
             ctype = (VIDEO_TYPES if d['kind'] == 'video' else IMAGE_TYPES).get(d['ext'], 'application/octet-stream')
@@ -746,6 +844,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(mcp_setup.status())
         if path == '/api/cut':
             m = self._media(b.get('id') or 0)
+            if m['id'] < 0:
+                raise ApiError(400, 'ライブラリの外のファイルは切り出せません')
             if m['kind'] != 'video':
                 raise ApiError(400, '動画ではありません')
             if not videocut.available():
@@ -812,6 +912,14 @@ class Handler(BaseHTTPRequestHandler):
             m = self._media(b.get('id') or 0)
             subprocess.Popen(['explorer', '/select,', os.path.normpath(m['path'])])
             return self._json({'ok': True})
+        if path == '/api/open-files':   # 2 つ目に起動された Kasane から（エクスプローラーで開いたファイル）
+            return self._json(open_paths([str(x) for x in (b.get('paths') or [])][:50]))
+        if path == '/api/open-files/take':
+            q_, OPEN['queue'] = OPEN['queue'], []
+            return self._json({'requests': q_})
+        if path == '/api/filereg':
+            fr = filereg_conf()
+            return self._json(fr.register() if b.get('on') else fr.unregister())
         if path == '/api/open':
             m = self._media(b.get('id') or 0)
             os.startfile(m['path'])   # 既定のアプリで開く（画面で流せない動画など）

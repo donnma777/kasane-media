@@ -283,3 +283,7 @@ button.tiny { padding: 1px 6px; font-size: 12px; }
 .sub span { min-width: 0; display: flex; flex-direction: column; }
 .sub b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
 .sub small { color: var(--muted); font-size: 11px; }
+
+/* エクスプローラーから開いた、ライブラリの外のファイル：★・回転などは出さない */
+.viewer.outside #vStars, .viewer.outside #vFav, .viewer.outside [data-va="rotate"], .viewer.outside [data-va="cut"], .viewer.outside [data-va="more"] { display: none !important; }
+.v-out { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #7c8cff33; color: #c9d0ff; margin-left: 6px; }

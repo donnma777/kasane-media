@@ -29,6 +29,21 @@ def message(text):
     ctypes.windll.user32.MessageBoxW(None, text, 'Kasane', 0x40)
 
 
+def send_to_running_app(paths):
+    """もう開いている Kasane に、エクスプローラーで開いたファイルを渡す（起動の途中かもしれないので少し待つ）"""
+    import time
+    body = json.dumps({'paths': paths}).encode('utf-8')
+    for _ in range(30):
+        req = urllib.request.Request(server.URL + 'api/open-files', data=body, method='POST',
+                                     headers={'X-MP': '1', 'Content-Type': 'application/json'})
+        try:
+            with urllib.request.urlopen(req, timeout=5):
+                return True
+        except Exception:
+            time.sleep(0.5)
+    return False
+
+
 def ask_running_app_to_focus():
     req = urllib.request.Request(server.URL + 'api/focus', data=b'{}', method='POST',
                                  headers={'X-MP': '1', 'Content-Type': 'application/json'})
@@ -154,14 +169,20 @@ def main():
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)   # タスクバーで Python と別のアプリに
     except Exception:
         pass
+    import filereg
+    _mode, paths = filereg.parse_args(sys.argv[1:], ('open',))   # エクスプローラーの「プログラムから開く」・右クリックから
     httpd = server.create_server()
     if httpd is None:
+        if paths and send_to_running_app(paths):
+            return
         if not ask_running_app_to_focus():
             message(f'ポート {server.PORT} をほかのソフトが使っているため起動できません。'
                     f'（data フォルダの port.json を消すと 8785 に戻ります）')
         return
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     portable_shortcut()
+    if paths:
+        server.open_paths(paths)   # 画面ができたら、画面のほうから取りに来る
 
     st = load_state()
     win = webview.create_window(
