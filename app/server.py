@@ -4,16 +4,23 @@ import json
 import mimetypes
 import os
 import re
+import secrets
+import socket
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import dups
+import export
+import geo
+import importer
 import media
 import portconf
+import similar
 import thumbs
 from library import Library
 from version import VERSION
@@ -36,7 +43,7 @@ IMAGE_TYPES = {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'jfif': 'image/jpeg', 
 
 lib = Library(os.path.join(DATA, 'library.db'))
 # アプリ（app.py）から差し替える：フォルダを選ぶ、ウィンドウを前に出す
-hooks = {'pick_folder': None, 'focus': None}
+hooks = {'pick_folder': None, 'focus': None, 'save_file': None}
 
 
 class ApiError(Exception):
@@ -56,16 +63,50 @@ def start_scan():
     return media.scan(lib, skip=[DATA], on_done=after_scan)
 
 
+def taken(m):
+    return m['taken_user'] or m['taken'] or 0
+
+
+def dims(m):
+    """回したあとの幅・高さ"""
+    w, h = m['width'] or 0, m['height'] or 0
+    return (h, w) if int(m['rotate'] or 0) % 180 == 90 else (w, h)
+
+
 def compact():
     """画面に渡す一覧（数万件でも軽いように、決まった順の並びで）"""
     ms = lib.all()
     folders = sorted({m['folder'] for m in ms})
     fi = {f: i for i, f in enumerate(folders)}
-    rows = [[m['id'], 1 if m['kind'] == 'video' else 0, round(m['taken'] or 0), m['width'] or 0, m['height'] or 0,
-             round(m['duration'] or 0, 1), m['rating'] or 0, m['fav'] or 0, fi[m['folder']], m['name'], m['ext'], m['size'] or 0,
-             m['labels'] or 0, int(m['mtime'] or 0), m['camera'] or '', 1 if m['lat'] is not None else 0] for m in ms]
-    return {'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'rating', 'fav', 'fi', 'name', 'ext', 'size', 'labels', 'mtime', 'camera', 'gps'],
-            'folders': folders, 'rows': rows, 'ver': lib.version, 'roots': lib.folders()}
+    places, pi = [''], {'': 0}
+    rows = []
+    for m in ms:
+        pl = geo.label(m['lat'], m['lon']) if m['lat'] is not None else ''
+        if pl not in pi:
+            pi[pl] = len(places)
+            places.append(pl)
+        w, h = dims(m)
+        rows.append([m['id'], 1 if m['kind'] == 'video' else 0, round(taken(m)), w, h,
+                     round(m['duration'] or 0, 1), m['rating'] or 0, m['fav'] or 0, fi[m['folder']], m['name'], m['ext'], m['size'] or 0,
+                     m['labels'] or 0, int(m['mtime'] or 0), m['camera'] or '', 1 if m['lat'] is not None else 0,
+                     int(m['rotate'] or 0) % 360, pi[pl], 1 if m['taken_user'] else 0])
+    return {'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'rating', 'fav', 'fi', 'name', 'ext', 'size', 'labels', 'mtime', 'camera', 'gps',
+                       'rot', 'pl', 'fixed'],
+            'folders': folders, 'places': places, 'rows': rows, 'ver': lib.version, 'roots': lib.folders(), 'albums': lib.albums()}
+
+
+def ensure_library_folder(p):
+    """p（取り込み先）が読み込むフォルダに入っていなければ足す"""
+    n = os.path.normcase(os.path.join(os.path.abspath(p), ''))
+    fs = lib.folders()
+    if any(n.startswith(os.path.normcase(os.path.join(f, ''))) for f in fs):
+        return
+    fs = [f for f in fs if not os.path.normcase(os.path.join(f, '')).startswith(n)] + [os.path.abspath(p)]
+    lib.set_setting('folders', fs)
+
+
+def default_import_dest():
+    return lib.get_setting('import_dest') or os.path.join(os.path.expanduser('~'), 'Pictures', 'Kasane')
 
 
 def labels_all():
@@ -144,7 +185,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, '見つかりません')
         return m
 
-    def _file(self, path, ctype, cache=None):
+    def _file(self, path, ctype, cache=None, extra=None):
         """ファイルを返す（動画の途中から読めるように Range にも答える）"""
         if not os.path.isfile(path):
             raise ApiError(404, 'ファイルが見つかりません')
@@ -173,6 +214,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Cache-Control', cache)
         if status == 206:
             self.send_header('Content-Range', f'bytes {start}-{end}/{size}')
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         if self.command == 'HEAD':
             return
@@ -201,7 +244,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(fn, ctype, 'no-cache')
         if path == '/api/status':
             return self._json({'version': VERSION, 'folders': lib.folders(), 'scan': media.STATE, 'thumbs': thumbs.status(),
-                               'ver': lib.version, 'pick': bool(hooks['pick_folder'])})
+                               'ver': lib.version, 'pick': bool(hooks['pick_folder']), 'export': export.STATE,
+                               'import': {k: v for k, v in importer.STATE.items()}, 'similar': similar.STATE})
         if path == '/api/media':
             return self._json(compact())
         m = re.fullmatch(r'/api/media/(\d+)', path)
@@ -209,6 +253,9 @@ class Handler(BaseHTTPRequestHandler):
             d = self._media(m.group(1))
             d['playable'] = ('.' + d['ext']) in media.PLAYABLE
             d['preview'] = ('.' + d['ext']) in media.NEEDS_PREVIEW
+            d['place'] = geo.label(d['lat'], d['lon']) if d['lat'] is not None else ''
+            d['width'], d['height'] = dims(d)
+            d.pop('phash', None)
             return self._json(d)
         m = re.fullmatch(r'/(thumb|preview)/(\d+)', path)
         if m:
@@ -226,12 +273,29 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'labels': labels_all()})
         if path == '/api/dups':
             return self._json(dups.STATE)
+        if path == '/api/similar':
+            # 前に調べたことがあれば（指紋が DB にあれば）、増えた分だけ裏で調べ足す
+            if not similar.STATE['running'] and similar.pending(lib) and (similar.STATE['ran'] or similar.has_any(lib)):
+                similar.start(lib, THUMBS)
+            st = dict(similar.STATE)
+            st['ran'] = st['ran'] or similar.has_any(lib)
+            st['groups'] = similar.groups(lib, arg('level', '2')) if not st['running'] else []
+            return self._json(st)
+        if path == '/api/export':
+            return self._json(export.STATE)
+        if path == '/api/import/sources':
+            return self._json({**importer.sources(), 'dest': default_import_dest(),
+                               'pattern': lib.get_setting('import_pattern') or 'month'})
+        if path == '/api/import':
+            return self._json(importer.STATE)
+        if path == '/api/lan':
+            return self._json(LAN.status())
         raise ApiError(404, 'not found')
 
     # ---------- 変える ----------
     def route_post(self, path, q):
         b = self._body()
-        ids = lambda: [int(i) for i in (b.get('ids') or []) if str(i).isdigit()][:100000]
+        ids = lambda: list(dict.fromkeys(int(i) for i in (b.get('ids') or []) if str(i).isdigit()))[:100000]   # 同じものは 1 つに
         if path == '/api/focus':
             if hooks['focus']:
                 hooks['focus']()
@@ -291,6 +355,11 @@ class Handler(BaseHTTPRequestHandler):
             lib.remove_paths(done)
             return self._json({'done': len(done), 'errors': errors})
         if path == '/api/reveal':
+            if b.get('export'):   # 書き出したもの
+                p = export.STATE.get('dest') or ''
+                if p and os.path.exists(p):
+                    subprocess.Popen(['explorer', '/select,', os.path.normpath(p)] if os.path.isfile(p) else ['explorer', os.path.normpath(p)])
+                return self._json({'ok': True})
             m = self._media(b.get('id') or 0)
             subprocess.Popen(['explorer', '/select,', os.path.normpath(m['path'])])
             return self._json({'ok': True})
@@ -300,6 +369,273 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'ok': True})
         if path == '/api/dups/start':
             return self._json({'ok': dups.start(lib)})
+        if path == '/api/rotate':
+            # Kasane の中だけで回す（元のファイルは変えない）。by：90（右へ）・-90（左へ）
+            by = int(b.get('by') or 90)
+            for m in lib.many(ids()):
+                if m['kind'] == 'photo':
+                    lib.set_user([m['id']], {'rotate': (int(m['rotate'] or 0) + by) % 360})
+            return self._json({'ok': True})
+        if path == '/api/taken':
+            # 撮った日を直す（Kasane の中だけ）。mode：set（全部この日時）・shift（1 枚目をこの日時にして、ほかも同じだけずらす）・reset（元に戻す）
+            ms = sorted(lib.many(ids()), key=taken)
+            mode = b.get('mode')
+            if mode == 'reset':
+                lib.set_user([m['id'] for m in ms], {'taken_user': None})
+            elif ms and mode in ('set', 'shift'):
+                ts = float(b.get('ts') or 0)
+                if not 0 < ts < 4102444800:
+                    raise ApiError(400, '日時が正しくありません')
+                diff = ts - taken(ms[0])
+                for m in ms:
+                    lib.set_user([m['id']], {'taken_user': ts if mode == 'set' else taken(m) + diff})
+            return self._json({'ok': True})
+        if path == '/api/albums':
+            # アルバム：create・rename・delete・add・remove・order・cover
+            act, aid = b.get('action'), int(b.get('id') or 0)
+            if act == 'create':
+                name = str(b.get('name') or '').strip()[:60] or '新しいアルバム'
+                aid = lib.album_create(name)
+                if ids():
+                    lib.album_add(aid, ids())
+                return self._json({'id': aid, 'albums': lib.albums()})
+            if not any(a['id'] == aid for a in lib.albums()):
+                raise ApiError(404, 'アルバムが見つかりません')
+            if act == 'rename':
+                lib.album_update(aid, name=str(b.get('name') or '').strip()[:60] or '新しいアルバム')
+            elif act == 'delete':
+                lib.album_delete(aid)
+            elif act == 'add':
+                return self._json({'added': lib.album_add(aid, ids()), 'albums': lib.albums()})
+            elif act == 'remove':
+                lib.album_remove(aid, ids())
+            elif act == 'order':
+                lib.album_order(aid, ids())
+            elif act == 'cover':
+                lib.album_update(aid, cover=(ids() or [0])[0])
+            else:
+                raise ApiError(400, 'unknown action')
+            return self._json({'albums': lib.albums()})
+        if path == '/api/similar/start':
+            return self._json({'ok': similar.start(lib, THUMBS)})
+        if path == '/api/export/start':
+            ms = lib.many(ids())
+            if not ms:
+                raise ApiError(400, '書き出すものを選んでください')
+            as_zip = bool(b.get('zip', True))
+            dest = (b.get('dest') or '').strip()
+            if not dest:
+                stamp = time.strftime('%Y%m%d-%H%M')
+                if as_zip and hooks['save_file']:
+                    dest = hooks['save_file'](f'Kasane-{stamp}.zip') or ''
+                elif not as_zip and hooks['pick_folder']:
+                    dest = hooks['pick_folder']() or ''
+                    dest = os.path.join(dest, f'Kasane-{stamp}') if dest else ''
+                elif not hooks['pick_folder']:   # 開発用（ブラウザ）：ダウンロードへ
+                    dest = os.path.join(os.path.expanduser('~'), 'Downloads', f'Kasane-{stamp}' + ('.zip' if as_zip else ''))
+                if not dest:
+                    return self._json({'ok': False})
+            if as_zip and not dest.lower().endswith('.zip'):
+                dest += '.zip'
+            ok = export.start(ms, os.path.abspath(dest), size=max(0, int(b.get('size') or 0)), strip_gps=bool(b.get('strip_gps', True)), as_zip=as_zip)
+            return self._json({'ok': ok, 'dest': dest})
+        if path == '/api/export/cancel':
+            export.STATE['cancel'] = True
+            return self._json({'ok': True})
+        if path == '/api/import/scan':
+            return self._json({'ok': importer.scan(lib, str(b.get('source') or ''))})
+        if path == '/api/import/start':
+            dest = (b.get('dest') or '').strip() or default_import_dest()
+            if b.get('pick') and hooks['pick_folder']:
+                dest = hooks['pick_folder']() or ''
+                if not dest:
+                    return self._json({'ok': False})
+            dest = os.path.abspath(dest)
+            pattern = b.get('pattern') if b.get('pattern') in importer.PATTERNS else 'month'
+            lib.set_setting('import_dest', dest)
+            lib.set_setting('import_pattern', pattern)
+            ensure_library_folder(dest)
+            return self._json({'ok': importer.start(lib, dest, pattern, on_done=start_scan), 'dest': dest})
+        if path == '/api/import/pick':
+            # 取り込み先を選ぶだけ
+            p = hooks['pick_folder']() if hooks['pick_folder'] else ''
+            return self._json({'dest': p or ''})
+        if path == '/api/import/cancel':
+            importer.STATE['cancel'] = True
+            return self._json({'ok': True})
+        if path == '/api/lan':
+            return self._json(LAN.set(b))
+        raise ApiError(404, 'not found')
+
+
+LAN_PORT = 8790
+
+
+class LanView:
+    """設定でオンにしたときだけ、家のネットの住所でスマホ用の「見るだけ」の画面を出す。設定は lib の lan_view：
+    {on, host, port, token, scope（all・fav・albums）, albums（見せるアルバムの id）, download（元のファイルを保存できる）}"""
+    def __init__(self):
+        self.server = None
+        self.error = ''
+        self.lock = threading.Lock()
+
+    def conf(self):
+        return {'on': False, 'host': '', 'port': LAN_PORT, 'token': '', 'scope': 'all', 'albums': [], 'download': False,
+                **(lib.get_setting('lan_view') or {})}
+
+    @staticmethod
+    def addresses():
+        """待てる場所：家のネット（192.168.・10.・172.16〜31.）と Tailscale（100.64〜127.）"""
+        ips = set()
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                ips.add(info[4][0])
+        except OSError:
+            pass
+        out = []
+        for ip in sorted(ips):
+            a, b = (int(x) for x in ip.split('.')[:2])
+            if a == 192 and b == 168 or a == 10 or a == 172 and 16 <= b <= 31:
+                out.append({'host': ip, 'label': f'家のネット（{ip}）'})
+            elif a == 100 and 64 <= b <= 127:
+                out.append({'host': ip, 'label': f'Tailscale（{ip}）'})
+        if os.environ.get('KASANE_LAN_LOOPBACK'):   # 確かめ用（ファイアウォールの確認を出さない）
+            out.insert(0, {'host': '127.0.0.1', 'label': '確かめ用（127.0.0.1）'})
+        return out
+
+    def status(self):
+        c = self.conf()
+        url = f"http://{c['host']}:{c['port']}/m?k={c['token']}" if c['host'] and c['token'] else ''
+        return {**{k: c[k] for k in ('on', 'host', 'port', 'scope', 'albums', 'download')}, 'url': url,
+                'running': self.server is not None, 'error': self.error, 'addresses': self.addresses()}
+
+    def start(self):
+        with self.lock:
+            self._stop()
+            c = self.conf()
+            if not c['on']:
+                return
+            if c['host'] not in [a['host'] for a in self.addresses()]:
+                self.error = 'この PC の家のネットの住所が見つかりません（Wi-Fi・有線につないでから、住所を選び直してください）'
+                return
+            try:
+                self.server = Server((c['host'], int(c['port'])), MobileHandler)
+            except OSError as e:
+                self.error = f"ポート {c['port']} で待てません（{e.strerror or e}）"
+                return
+            self.error = ''
+            threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def _stop(self):
+        if self.server:
+            s, self.server = self.server, None
+            threading.Thread(target=lambda: (s.shutdown(), s.server_close()), daemon=True).start()
+
+    def set(self, body):
+        c = self.conf()
+        before = (c['on'], c['host'], c['port'])
+        if 'host' in body:
+            if body['host'] and body['host'] not in [a['host'] for a in self.addresses()]:
+                raise ApiError(400, 'その場所では待てません')
+            c['host'] = body['host']
+        if 'port' in body:
+            p = int(body['port'])
+            if not 1024 <= p <= 65535 or p == PORT:
+                raise ApiError(400, f'ポートは 1024〜65535（Kasane の {PORT} 以外）')
+            c['port'] = p
+        if body.get('new_token') or not c['token']:
+            c['token'] = secrets.token_urlsafe(18)   # 作り直すと前の QR コードは使えなくなる
+        if body.get('scope') in ('all', 'fav', 'albums'):
+            c['scope'] = body['scope']
+        if isinstance(body.get('albums'), list):
+            c['albums'] = [int(x) for x in body['albums'] if str(x).isdigit()]
+        if 'download' in body:
+            c['download'] = bool(body['download'])
+        if 'on' in body:
+            c['on'] = bool(body['on'])
+        if c['on'] and not c['host']:
+            addrs = self.addresses()
+            c['host'] = addrs[0]['host'] if addrs else ''
+        lib.set_setting('lan_view', c)
+        if not c['on']:
+            with self.lock:
+                self._stop()
+        elif (c['on'], c['host'], c['port']) != before or not self.server:
+            self.start()
+        return self.status()
+
+    def shown(self):
+        """見せる写真・動画（並べる順）とアルバム"""
+        c = self.conf()
+        ms = lib.all()
+        albums = [a for a in lib.albums() if c['scope'] != 'albums' or a['id'] in c['albums']]
+        if c['scope'] == 'fav':
+            ms = [m for m in ms if m['fav']]
+        elif c['scope'] == 'albums':
+            keep = {i for a in albums for i in a['items']}
+            ms = [m for m in ms if m['id'] in keep]
+        if c['scope'] == 'fav':
+            keep = {m['id'] for m in ms}
+            albums = [{**a, 'items': [i for i in a['items'] if i in keep]} for a in albums]
+            albums = [a for a in albums if a['items']]
+        return ms, albums
+
+
+LAN = LanView()
+
+
+class MobileHandler(Handler):
+    """家のネットから見る窓口（見るだけ）。出すのはスマホ用の画面・一覧・サムネイル・大きい絵（位置の情報なし）・動画だけ。
+    画面のほかは合言葉（k）がないと何も返さない。Kasane のふつうの画面・API は出さない"""
+    def _check(self, write):
+        url = urlparse(self.path)
+        if write:
+            raise ApiError(403, '見るだけです')
+        if url.path in ('/', '/m', '/static/icon.png', '/m.webmanifest'):
+            return
+        key = str(self.headers.get('X-Kasane-Key') or (parse_qs(url.query).get('k') or [''])[0])
+        c = LAN.conf()
+        if not (c['token'] and secrets.compare_digest(key, c['token'])):
+            raise ApiError(403, '合言葉が違います（QR コードを読み直してください）')
+
+    def route_get(self, path, q):
+        if path in ('/', '/m'):
+            return self._file(os.path.join(STATIC, 'm.html'), 'text/html; charset=utf-8', 'no-cache')
+        if path == '/static/icon.png':
+            return self._file(os.path.join(STATIC, 'icon.png'), 'image/png', 'max-age=86400')
+        if path == '/m.webmanifest':
+            return self._json({'name': 'Kasane', 'short_name': 'Kasane', 'start_url': '/m', 'display': 'standalone',
+                               'background_color': '#121318', 'theme_color': '#121318',
+                               'icons': [{'src': '/static/icon.png', 'sizes': '256x256', 'type': 'image/png'}]})
+        ms, albums = LAN.shown()
+        if path == '/m/api/media':
+            rows = []
+            for m in ms:
+                w, h = dims(m)
+                rows.append([m['id'], 1 if m['kind'] == 'video' else 0, round(taken(m)), w, h, round(m['duration'] or 0, 1),
+                             m['fav'] or 0, int(m['mtime'] or 0), int(m['rotate'] or 0) % 360,
+                             1 if ('.' + m['ext']) in media.PLAYABLE else 0])
+            return self._json({'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'fav', 'mtime', 'rot', 'play'], 'rows': rows,
+                               'albums': [{'id': a['id'], 'name': a['name'], 'cover': a['cover'], 'items': a['items']} for a in albums],
+                               'download': LAN.conf()['download'], 'ver': lib.version})
+        m = re.fullmatch(r'/m/(thumb|preview|file)/(\d+)', path)
+        if m:
+            mid = int(m.group(2))
+            d = next((x for x in ms if x['id'] == mid), None)
+            if not d:
+                raise ApiError(404, '見つかりません')
+            if m.group(1) == 'file':
+                if d['kind'] != 'video' and not LAN.conf()['download']:
+                    raise ApiError(403, '元のファイルは保存できない設定です')
+                ctype = (VIDEO_TYPES if d['kind'] == 'video' else IMAGE_TYPES).get(d['ext'], 'application/octet-stream')
+                if (q.get('dl') or [''])[0]:
+                    from urllib.parse import quote
+                    return self._file(d['path'], ctype, 'max-age=3600', {'Content-Disposition': f"attachment; filename*=UTF-8''{quote(d['name'])}"})
+                return self._file(d['path'], ctype, 'max-age=3600')
+            p = thumbs.get(THUMBS, d, 't' if m.group(1) == 'thumb' else 'p')   # 作り直した JPEG（位置の情報は入らない）
+            if not p:
+                raise ApiError(404, 'サムネイルを作れませんでした')
+            return self._file(p, 'image/jpeg', 'max-age=31536000, immutable')
         raise ApiError(404, 'not found')
 
 
@@ -321,6 +657,7 @@ def create_server():
         return None
     if lib.folders():
         start_scan()
+    LAN.start()   # 設定で「スマホで見る」をオンにしていれば
     return server
 
 

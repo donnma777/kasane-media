@@ -14,17 +14,32 @@ _bg = {'running': False, 'done': 0, 'total': 0}
 
 def path_for(root, m, kind='t'):
     sub = f"{m['id'] % 256:02x}"
-    return os.path.join(root, sub, f"{m['id']}_{int(m['mtime'] or 0)}_{kind}.jpg")
+    rot = int(m.get('rotate') or 0) % 360
+    return os.path.join(root, sub, f"{m['id']}_{int(m['mtime'] or 0)}_{kind}{rot or ''}.jpg")   # 回したら別のファイル
 
 
 def _render(m, size):
+    im = _render_raw(m, size)
+    rot = int(m.get('rotate') or 0) % 360
+    if im is not None and rot:
+        from PIL import Image
+        im = im.transpose({90: Image.ROTATE_270, 180: Image.ROTATE_180, 270: Image.ROTATE_90}[rot])   # 時計回り
+    return im
+
+
+def render(m, size):
+    """書き出し用：向きを直して回した、長いほうが size の絵（size=0 なら元の大きさ。Pillow で読めないものは Windows で）"""
+    return _render(m, size or 100000)
+
+
+def _render_raw(m, size):
     from PIL import Image, ImageOps
     ext = '.' + (m.get('ext') or '')
     im = None
     if m['kind'] == 'photo' and ext not in ('.heic', '.heif', '.avif'):
         try:
             with Image.open(m['path']) as src:
-                if src.format == 'JPEG':
+                if src.format == 'JPEG' and size <= PREVIEW:
                     src.draft('RGB', (size, size))   # JPEG は小さく読む（とても速い）
                 im = ImageOps.exif_transpose(src)
                 im.thumbnail((size, size), Image.LANCZOS if size <= SIZE else Image.BICUBIC)
@@ -39,7 +54,7 @@ def _render(m, size):
             im = None
     if im is None:
         import winshell
-        im = winshell.thumbnail(m['path'], size)
+        im = winshell.thumbnail(m['path'], min(size, 4096))
         if im is not None and max(im.size) > size:
             im.thumbnail((size, size))
     return im

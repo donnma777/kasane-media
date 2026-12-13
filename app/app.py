@@ -130,6 +130,14 @@ def pick_folder(win):
     return os.path.normpath(r[0] if isinstance(r, (list, tuple)) else r)
 
 
+def save_file(win, filename):
+    kind = getattr(webview, 'SAVE_DIALOG', None) or webview.FileDialog.SAVE
+    r = win.create_file_dialog(kind, save_filename=filename, file_types=('ZIP (*.zip)',))
+    if not r:
+        return None
+    return os.path.normpath(r[0] if isinstance(r, (list, tuple)) else r)
+
+
 def main():
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)   # タスクバーで Python と別のアプリに
@@ -152,6 +160,7 @@ def main():
         background_color='#121318', text_select=False)
     server.hooks['pick_folder'] = lambda: pick_folder(win)
     server.hooks['focus'] = lambda: focus(win)
+    server.hooks['save_file'] = lambda filename: save_file(win, filename)
     win.events.shown += lambda: setup_window(win)
     win.events.closing += lambda: save_state(win)
     webview.start(gui='edgechromium', private_mode=False, storage_path=os.path.join(DATA, 'webview'))

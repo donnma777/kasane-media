@@ -11,14 +11,21 @@
 <div class="app">
   <aside class="side">
     <div class="brand"><img src="/static/icon.png" alt=""><span>Kasane</span></div>
+    <button id="btnImport" class="imp">＋ スマホから取り込む</button>
     <nav id="nav">
       <button data-v="timeline">タイムライン<span class="n" id="nAll"></span></button>
       <button data-v="photos">写真<span class="n" id="nPhoto"></span></button>
       <button data-v="videos">動画<span class="n" id="nVideo"></span></button>
       <button data-v="fav">お気に入り<span class="n" id="nFav"></span></button>
+      <button data-v="albums">アルバム<span class="n" id="nAlb"></span></button>
+      <button data-v="places">場所</button>
       <button data-v="folders">フォルダ</button>
+      <div class="side-sec">整理</div>
+      <button data-v="similar">似た写真</button>
       <button data-v="dups">同じファイル</button>
     </nav>
+    <div class="side-sec" id="albumHead" hidden>アルバム</div>
+    <nav id="albumNav"></nav>
     <div class="side-sec" id="labelHead" hidden>ラベル</div>
     <nav id="labelNav"></nav>
     <div class="side-foot">
@@ -30,6 +37,7 @@
     <header class="top">
       <button id="btnBack" class="ghost" hidden title="戻る">‹</button>
       <div class="ttl"><b id="viewTitle">タイムライン</b><small id="viewSub"></small></div>
+      <div id="viewActions" class="vact"></div>
       <span class="sp"></span>
       <input id="search" type="search" placeholder="探す（名前・2024-05・label:旅行・★4・動画 など）" autocomplete="off">
       <select id="groupBy" title="まとめ方"><option value="day">日ごと</option><option value="month">月ごと</option><option value="year">年ごと</option></select>
@@ -41,7 +49,13 @@
       <button data-sa="fav">♥ お気に入り</button>
       <button data-sa="rate">★ 評価</button>
       <button data-sa="label">ラベル</button>
-      <button data-sa="reveal">エクスプローラーで表示</button>
+      <button data-sa="album">アルバムへ</button>
+      <button data-sa="unalbum" hidden>アルバムから外す</button>
+      <button data-sa="cover" hidden>表紙にする</button>
+      <button data-sa="rotate" title="右へ回す（Kasane の中だけ）">⟳ 回す</button>
+      <button data-sa="date">日付を直す</button>
+      <button data-sa="export">書き出す</button>
+      <button data-sa="more" title="ほかの操作">⋯</button>
       <button data-sa="trash" class="danger">ごみ箱へ</button>
       <span class="sp"></span>
       <button data-sa="all" class="ghost">全部選ぶ</button>
@@ -58,6 +72,7 @@
     <span class="sp"></span>
     <span class="v-stars" id="vStars"></span>
     <button data-va="fav" id="vFav" title="お気に入り（F）">♡</button>
+    <button data-va="rotate" title="右へ回す（R）／左へは Shift+R">⟳</button>
     <button data-va="slide" id="vSlide" title="スライドショー（スペース）">▶ スライドショー</button>
     <button data-va="info" title="情報（I）">ⓘ</button>
     <button data-va="more" title="ほかの操作">⋯</button>
@@ -75,9 +90,69 @@
     <p class="muted">写真・動画の入っているフォルダを選びます。中のフォルダも全部読み込みます。ファイルを動かしたり書き換えたりはしません。</p>
     <div id="folderList" class="folder-list"></div>
     <div class="row"><button id="btnAddFolder" class="primary">＋ フォルダを足す</button><input id="folderPath" placeholder="または場所を入れる（C:\Users\…\Pictures）" hidden><button id="btnAddPath" hidden>足す</button><span class="sp"></span><button id="btnRescan">読み込み直す</button></div>
+    <h3>スマホで見る</h3>
+    <p class="muted">家の Wi-Fi につないだスマホ・タブレットから、QR コードで写真・動画を見られます（見るだけ。家族に渡すときは見せる範囲を選んでください）。位置の情報は送りません。</p>
+    <label class="chk"><input type="checkbox" id="lanOn"> スマホで見られるようにする</label>
+    <div id="lanBox" hidden>
+      <div class="row"><span>この PC の住所</span><select id="lanHost"></select><span class="sp"></span></div>
+      <div class="row"><span>見せる範囲</span>
+        <label class="chk"><input type="radio" name="lanScope" value="all"> 全部</label>
+        <label class="chk"><input type="radio" name="lanScope" value="fav"> お気に入りだけ</label>
+        <label class="chk"><input type="radio" name="lanScope" value="albums"> 選んだアルバムだけ</label></div>
+      <div id="lanAlbums" class="lan-albums"></div>
+      <label class="chk"><input type="checkbox" id="lanDl"> 元のファイルを保存できるようにする（オフのときは画面で見るだけ）</label>
+      <div class="lan-qr"><canvas id="lanQr" width="180" height="180"></canvas><div><p id="lanUrl" class="mono"></p><p id="lanErr" class="err-text"></p>
+        <button id="lanNew" class="ghost">QR コードを作り直す（前の QR は使えなくなる）</button></div></div>
+    </div>
     <h3>このアプリについて</h3>
-    <p class="muted">Kasane（重）<span id="verText"></span> — 写真・動画をこの PC の中だけで整理します。★・お気に入り・ラベルは Kasane の中に覚え、元のファイルには書きません。</p>
+    <p class="muted">Kasane（重）<span id="verText"></span> — 写真・動画をこの PC の中だけで整理します。★・お気に入り・ラベル・アルバム・回転・直した日付は Kasane の中に覚え、元のファイルには書きません。</p>
+    <p class="muted">地名のデータ：GeoNames（CC BY 4.0）をもとにしています。</p>
     <div class="row end"><button id="btnSetClose" class="primary">閉じる</button></div>
+  </div>
+</div>
+
+<div id="dateDlg" class="modal" hidden>
+  <div class="dlg">
+    <h2>撮った日を直す</h2>
+    <p class="muted" id="dateInfo"></p>
+    <input type="datetime-local" id="dateIn" step="60">
+    <label class="chk"><input type="radio" name="dateMode" value="shift" checked> いちばん古い 1 枚をこの日時にして、ほかも同じだけずらす（時間の並びはそのまま）</label>
+    <label class="chk"><input type="radio" name="dateMode" value="set"> 全部この日時にする</label>
+    <p class="muted">Kasane の中だけで直します（元のファイルはそのまま。書き出すときは直した日付を入れます）。</p>
+    <div class="row end"><button id="dateReset" class="ghost">元の日付に戻す</button><span class="sp"></span><button id="dateNo">やめる</button><button id="dateYes" class="primary">直す</button></div>
+  </div>
+</div>
+
+<div id="exportDlg" class="modal" hidden>
+  <div class="dlg">
+    <h2>書き出す</h2>
+    <p class="muted" id="expInfo"></p>
+    <div class="row"><span>大きさ</span><select id="expSize">
+      <option value="0">元の大きさ</option><option value="3840">長いほうを 3840（4K）</option><option value="2048" selected>長いほうを 2048</option>
+      <option value="1600">長いほうを 1600</option><option value="1080">長いほうを 1080（SNS 向け）</option></select></div>
+    <label class="chk"><input type="checkbox" id="expGps" checked> 位置の情報（GPS）を消す</label>
+    <div class="row"><label class="chk"><input type="radio" name="expAs" value="zip" checked> ZIP にまとめる</label><label class="chk"><input type="radio" name="expAs" value="folder"> フォルダに出す</label></div>
+    <p class="muted" id="expVideo" hidden>動画はそのままコピーします（動画の中の位置の情報は消せません）。</p>
+    <div id="expProg" hidden><div class="bar"><i></i></div><p class="muted" id="expProgText"></p></div>
+    <div class="row end"><button id="expNo">閉じる</button><button id="expYes" class="primary">書き出す</button></div>
+  </div>
+</div>
+
+<div id="importDlg" class="modal" hidden>
+  <div class="dlg wide">
+    <h2>スマホから取り込む</h2>
+    <p class="muted">USB でつないだスマホ・SD カードの写真・動画を、撮った日のフォルダへコピーします。スマホの中は変えません。一度取り込んだものは飛ばします。</p>
+    <p class="muted small">Android は通知から「ファイル転送」に、iPhone は「このコンピュータを信頼」を押してロックを外してください。</p>
+    <div id="impSources" class="imp-sources"></div>
+    <div class="row"><button id="impRefresh" class="ghost">探し直す</button><span class="sp"></span><button id="impScan" class="primary">中を調べる</button></div>
+    <div id="impPlan" hidden>
+      <p id="impPlanText"></p>
+      <div class="row"><span>入れる場所</span><span id="impDest" class="mono grow"></span><button id="impPick" class="ghost">変える</button></div>
+      <div class="row"><span>フォルダの分け方</span><select id="impPattern">
+        <option value="month">年 › 月（2025 › 2025-03）</option><option value="day">年 › 日（2025 › 2025-03-15）</option><option value="flat">月だけ（2025-03）</option></select></div>
+    </div>
+    <div id="impProg" hidden><div class="bar"><i></i></div><p class="muted" id="impProgText"></p></div>
+    <div class="row end"><button id="impNo">閉じる</button><button id="impYes" class="primary" hidden>取り込む</button></div>
   </div>
 </div>
 
@@ -91,6 +166,7 @@
 </div>
 <div id="menu" class="menu" hidden></div>
 <div id="toast" class="toast" hidden></div>
+<script src="/static/qr-core.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

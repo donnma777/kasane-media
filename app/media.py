@@ -1,6 +1,7 @@
 """写真・動画を探して読み込む：撮った日・大きさ・長さ・カメラ・位置。
 写真は先に写真の情報（Exif）を読み、なければ Windows の情報、それもなければファイルの日付を使う。"""
 import os
+import re
 import threading
 import time
 from datetime import datetime
@@ -80,6 +81,20 @@ def read_photo(path):
     return out
 
 
+_NAME_DATE = re.compile(r'(?<!\d)(20\d{2}|19\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?:[-_ T]?([01]\d|2[0-3])[-_.]?([0-5]\d)[-_.]?([0-5]\d))?')
+
+
+def date_from_name(name):
+    """ファイル名の日付（なければ None）"""
+    m = _NAME_DATE.search(name)
+    if not m:
+        return None
+    try:
+        return datetime(*(int(x) for x in m.groups(default='0'))).timestamp()
+    except (ValueError, OSError):
+        return None
+
+
 def read_meta(path, st):
     kind = kind_of(path)
     ext = os.path.splitext(path)[1].lower()
@@ -101,7 +116,11 @@ def read_meta(path, st):
         if p.get('taken') and not meta.get('taken'):
             meta['taken'], meta['taken_src'] = p['taken'], 'shell'
     if not meta.get('taken'):
-        meta['taken'], meta['taken_src'] = st.st_mtime, 'file'
+        nd = date_from_name(os.path.basename(path))   # VID_20250720_101500.mp4・Screenshot_20250101-… など
+        if nd:
+            meta['taken'], meta['taken_src'] = nd, 'name'
+        else:
+            meta['taken'], meta['taken_src'] = st.st_mtime, 'file'
     return {
         'path': path, 'folder': os.path.dirname(path), 'name': os.path.basename(path), 'ext': ext.lstrip('.'), 'kind': kind,
         'size': st.st_size, 'mtime': st.st_mtime, 'taken': meta['taken'], 'taken_src': meta.get('taken_src', 'file'),

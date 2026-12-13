@@ -12,6 +12,8 @@ COLS = {
     'width': 'INTEGER', 'height': 'INTEGER', 'duration': 'REAL', 'camera': 'TEXT', 'lat': 'REAL', 'lon': 'REAL',
     'rating': 'INTEGER', 'fav': 'INTEGER', 'labels': 'TEXT', 'hash': 'TEXT', 'hash_key': 'TEXT',
     'added': 'REAL', 'missing': 'INTEGER',
+    'rotate': 'INTEGER', 'taken_user': 'REAL',                    # Kasane の中だけの回転（時計回りの度）・直した撮った日
+    'phash': 'TEXT', 'phash_key': 'TEXT', 'sharp': 'REAL',        # 似た写真を探す用（見た目の指紋・くっきり具合）
 }
 
 
@@ -31,6 +33,9 @@ class Library:
                 if k not in have:
                     self.conn.execute(f'ALTER TABLE media ADD COLUMN {k} {t.replace(" UNIQUE", "")}')
             self.conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS media_path ON media(path)')
+            self.conn.execute('CREATE TABLE IF NOT EXISTS albums (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, created REAL, cover INTEGER)')
+            self.conn.execute('CREATE TABLE IF NOT EXISTS album_items (album INTEGER, media INTEGER, pos REAL, PRIMARY KEY (album, media))')
+            self.conn.execute('CREATE TABLE IF NOT EXISTS imported (key TEXT PRIMARY KEY, dest TEXT, at REAL)')
         self.version = 0   # 変わるたびに増やす（画面が読み直すかどうか）
 
     # ---------- 設定 ----------
@@ -74,6 +79,7 @@ class Library:
             self.conn.execute('BEGIN')
             for p in paths:
                 self.conn.execute('DELETE FROM media WHERE path=?', (p,))
+            self.conn.execute('DELETE FROM album_items WHERE media NOT IN (SELECT id FROM media)')
             self.conn.execute('COMMIT')
         self.version += 1
 
@@ -104,8 +110,8 @@ class Library:
             return [self._row(r) for r in self.conn.execute('SELECT * FROM media WHERE missing=0')]
 
     def set_user(self, ids, values):
-        """★（rating）・お気に入り（fav）"""
-        allowed = {k: v for k, v in values.items() if k in ('rating', 'fav')}
+        """★（rating）・お気に入り（fav）・回転（rotate）・直した撮った日（taken_user）"""
+        allowed = {k: v for k, v in values.items() if k in ('rating', 'fav', 'rotate', 'taken_user')}
         if not allowed or not ids:
             return
         with self.lock:
@@ -149,3 +155,77 @@ class Library:
     def set_hash(self, mid, key, h):
         with self.lock:
             self.conn.execute('UPDATE media SET hash=?, hash_key=? WHERE id=?', (h, key, int(mid)))
+
+    def set_phash(self, mid, key, h, sharp):
+        with self.lock:
+            self.conn.execute('UPDATE media SET phash=?, phash_key=?, sharp=? WHERE id=?', (h, key, sharp, int(mid)))
+
+    # ---------- アルバム（自分で順番を決めて並べる） ----------
+    def albums(self):
+        with self.lock:
+            rows = self.conn.execute('SELECT a.id, a.name, a.created, a.cover, '
+                                     '(SELECT GROUP_CONCAT(media) FROM (SELECT media FROM album_items i JOIN media m ON m.id=i.media '
+                                     'WHERE i.album=a.id AND m.missing=0 ORDER BY pos)) FROM albums a ORDER BY a.created DESC').fetchall()
+        return [{'id': r[0], 'name': r[1], 'created': r[2], 'cover': r[3], 'items': [int(x) for x in (r[4] or '').split(',') if x]} for r in rows]
+
+    def album_create(self, name):
+        with self.lock:
+            cur = self.conn.execute('INSERT INTO albums (name, created) VALUES (?, ?)', (name, time.time()))
+        self.version += 1
+        return cur.lastrowid
+
+    def album_update(self, aid, name=None, cover=None):
+        with self.lock:
+            if name is not None:
+                self.conn.execute('UPDATE albums SET name=? WHERE id=?', (name, int(aid)))
+            if cover is not None:
+                self.conn.execute('UPDATE albums SET cover=? WHERE id=?', (int(cover) or None, int(aid)))
+        self.version += 1
+
+    def album_delete(self, aid):
+        with self.lock:
+            self.conn.execute('DELETE FROM album_items WHERE album=?', (int(aid),))
+            self.conn.execute('DELETE FROM albums WHERE id=?', (int(aid),))
+        self.version += 1
+
+    def album_add(self, aid, ids):
+        """後ろに足す（もう入っているものはそのまま）。足した数を返す"""
+        n = 0
+        with self.lock:
+            self.conn.execute('BEGIN')
+            pos = self.conn.execute('SELECT COALESCE(MAX(pos), 0) FROM album_items WHERE album=?', (int(aid),)).fetchone()[0]
+            for i in ids:
+                pos += 1
+                n += self.conn.execute('INSERT OR IGNORE INTO album_items VALUES (?, ?, ?)', (int(aid), int(i), pos)).rowcount
+            self.conn.execute('COMMIT')
+        self.version += 1
+        return n
+
+    def album_remove(self, aid, ids):
+        with self.lock:
+            self.conn.execute('BEGIN')
+            for i in ids:
+                self.conn.execute('DELETE FROM album_items WHERE album=? AND media=?', (int(aid), int(i)))
+            self.conn.execute('COMMIT')
+        self.version += 1
+
+    def album_order(self, aid, ids):
+        """並べ替え：ids の順にする（ids にないものは後ろに今の順で）"""
+        with self.lock:
+            self.conn.execute('BEGIN')
+            cur = [r[0] for r in self.conn.execute('SELECT media FROM album_items WHERE album=? ORDER BY pos', (int(aid),))]
+            want = [int(i) for i in ids if int(i) in set(cur)]
+            rest = [i for i in cur if i not in set(want)]
+            for n, i in enumerate(want + rest):
+                self.conn.execute('UPDATE album_items SET pos=? WHERE album=? AND media=?', (n + 1, int(aid), i))
+            self.conn.execute('COMMIT')
+        self.version += 1
+
+    # ---------- 取り込みの記録（一度取り込んだものは飛ばす） ----------
+    def was_imported(self, key):
+        with self.lock:
+            return self.conn.execute('SELECT 1 FROM imported WHERE key=?', (key,)).fetchone() is not None
+
+    def mark_imported(self, key, dest):
+        with self.lock:
+            self.conn.execute('INSERT OR REPLACE INTO imported VALUES (?, ?, ?)', (key, dest, time.time()))

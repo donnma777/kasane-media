@@ -22,7 +22,7 @@ CACHE = os.path.join(REPO, 'build')
 OUT = os.path.join(REPO, 'dist')
 APP = os.path.join(OUT, 'Kasane')
 # 配らないもの（作業用・開発用）
-SKIP = {'app/build_portable.py', 'app/make_icon.py'}
+SKIP = {'app/build_portable.py', 'app/make_icon.py', 'app/make_places.py'}
 
 # 起動用：Kasane.exe は python.org の署名つき pythonw.exe を名前だけ変えたもの
 # （スマートアプリコントロールは、ネットから落とした .bat・.cmd を実行させないため。署名は名前を変えても有効）。

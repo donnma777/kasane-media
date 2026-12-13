@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121318">
+<title>Kasane</title>
+<link rel="icon" href="/static/icon.png">
+<link rel="apple-touch-icon" href="/static/icon.png">
+<link rel="manifest" href="/m.webmanifest">
+<style>
+:root { --bg: #121318; --bg2: #191b22; --bg3: #232631; --text: #e8e9ee; --muted: #8b8f9c; --accent: #7c8cff; --fav: #ff6b8a; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; background: var(--bg3); border: 0; border-radius: 8px; padding: 8px 14px; }
+[hidden] { display: none !important; }
+header { position: sticky; top: 0; z-index: 5; background: #121318ee; backdrop-filter: blur(8px); display: flex; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; }
+header img { width: 26px; height: 26px; }
+header .tt { font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tabs { display: flex; gap: 4px; }
+.tabs button { padding: 6px 12px; background: transparent; color: var(--muted); }
+.tabs button.on { background: var(--bg3); color: var(--text); }
+#back { padding: 4px 12px; font-size: 20px; background: transparent; }
+.mh { padding: 14px 12px 6px; font-weight: 700; }
+.mh small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(31vw, 130px), 1fr)); gap: 2px; padding: 0 2px; }
+.grid .c { position: relative; aspect-ratio: 1; background: var(--bg3); overflow: hidden; }
+.grid .c img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.grid .c .v { position: absolute; right: 4px; bottom: 3px; font-size: 11px; background: #000a; padding: 0 5px; border-radius: 4px; }
+.grid .c .f { position: absolute; left: 5px; bottom: 2px; color: var(--fav); font-size: 13px; text-shadow: 0 0 3px #000; }
+.albums { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; padding: 12px; }
+.albums .a .cv { aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--bg3); }
+.albums .a img { width: 100%; height: 100%; object-fit: cover; }
+.albums .a b { display: block; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.albums .a small { color: var(--muted); }
+.msg { text-align: center; color: var(--muted); padding: 20vh 24px; }
+#viewer { position: fixed; inset: 0; background: #000; z-index: 20; touch-action: none; }
+#vStage { position: absolute; inset: 0; overflow: hidden; }
+#vStage .pane { position: absolute; inset: 0; display: grid; place-items: center; }
+#vStage img { max-width: 100%; max-height: 100%; user-select: none; -webkit-user-drag: none; }
+#vStage video { max-width: 100%; max-height: 100%; }
+.vbar { position: absolute; left: 0; right: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
+.vbar.top { top: 0; padding-top: calc(10px + env(safe-area-inset-top)); background: linear-gradient(#000b, #0000); }
+.vbar.bot { bottom: 0; padding-bottom: calc(14px + env(safe-area-inset-bottom)); background: linear-gradient(#0000, #000b); justify-content: center; }
+.vbar button { background: #0007; }
+.vbar .info { flex: 1; min-width: 0; font-size: 13px; color: #ddd; }
+#viewer.bare .vbar { opacity: 0; pointer-events: none; }
+.vbar { transition: opacity .2s; }
+</style>
+</head>
+<body>
+<header>
+  <button id="back" hidden>‹</button>
+  <img src="/static/icon.png" alt="" id="logo">
+  <span class="tt" id="title">Kasane</span>
+  <div class="tabs" id="tabs"><button data-tab="photos" class="on">写真</button><button data-tab="albums">アルバム</button></div>
+</header>
+<main id="main"><p class="msg">読み込んでいます…</p></main>
+<div id="viewer" hidden>
+  <div class="vbar top"><button id="vClose">✕</button><div class="info" id="vInfo"></div></div>
+  <div id="vStage"></div>
+  <div class="vbar bot"><a id="vSave" download hidden><button>保存</button></a></div>
+</div>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const WD = ['日', '月', '火', '水', '木', '金', '土'];
+// 合言葉は URL（QR コード）で受け取って覚え、URL からは消す
+const qk = new URLSearchParams(location.search).get('k');
+if (qk) { localStorage.setItem('kasane.key', qk); history.replaceState(null, '', '/m'); }
+const KEY = localStorage.getItem('kasane.key') || '';
+const K = 'k=' + encodeURIComponent(KEY);
+const S = { all: [], byId: new Map(), albums: [], tab: 'photos', album: null, list: [], i: -1, download: false };
+const tu = m => `/m/thumb/${m.id}?${K}&v=${m.mtime}_${m.rot}`;
+const pu = m => `/m/preview/${m.id}?${K}&v=${m.mtime}_${m.rot}`;
+const fu = (m, dl) => `/m/file/${m.id}?${K}${dl ? '&dl=1' : ''}`;
+const fmt = ts => { const d = new Date(ts * 1000); return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日（${WD[d.getDay()]}） ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const dur = s => { s = Math.round(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
+async function load() {
+  if (!KEY) { $('#main').innerHTML = '<p class="msg">PC の Kasane の「設定 → スマホで見る」の QR コードを読んでください。</p>'; return; }
+  let r;
+  try {
+    const res = await fetch('/m/api/media?' + K);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.status);
+    r = await res.json();
+  } catch (e) { $('#main').innerHTML = `<p class="msg">開けませんでした：${esc(e.message)}<br>PC の Kasane が開いていて、同じ Wi-Fi につないでいるか確かめてください。</p>`; return; }
+  const ix = Object.fromEntries(r.fields.map((f, i) => [f, i]));
+  S.all = r.rows.map(a => ({ id: a[ix.id], video: !!a[ix.video], taken: a[ix.taken], w: a[ix.w], h: a[ix.h], dur: a[ix.dur], fav: !!a[ix.fav], mtime: a[ix.mtime], rot: a[ix.rot], play: !!a[ix.play] }));
+  S.all.sort((a, b) => b.taken - a.taken);
+  S.byId = new Map(S.all.map(m => [m.id, m]));
+  S.albums = r.albums; S.download = r.download;
+  $('#tabs').hidden = !S.albums.length;
+  show();
+}
+
+// 一覧：月ごと。画面に近づいた月から絵を出す（何千枚でも重くならないように）
+let io;
+function grid(list, byMonth) {
+  S.list = list;
+  if (!list.length) return '<p class="msg">まだありません。</p>';
+  if (!byMonth) return `<div class="grid" data-from="0" data-to="${list.length}"></div>`;
+  let html = '', i = 0;
+  while (i < list.length) {
+    const d = new Date(list[i].taken * 1000), key = d.getFullYear() * 12 + d.getMonth();
+    let j = i;
+    while (j < list.length && (() => { const e = new Date(list[j].taken * 1000); return e.getFullYear() * 12 + e.getMonth() === key; })()) j++;
+    html += `<div class="mh">${d.getFullYear()}年${d.getMonth() + 1}月<small>${j - i}件</small></div><div class="grid" data-from="${i}" data-to="${j}" style="min-height:${Math.ceil((j - i) / 3) * 33}vw"></div>`;
+    i = j;
+  }
+  return html;
+}
+function fill(el) {
+  if (el.dataset.done) return;
+  el.dataset.done = 1; el.style.minHeight = '';
+  const a = +el.dataset.from, b = +el.dataset.to;
+  el.innerHTML = S.list.slice(a, b).map((m, k) => `<div class="c" data-i="${a + k}"><img loading="lazy" src="${tu(m)}" alt="" onerror="this.remove()">${m.video ? `<span class="v">▶ ${dur(m.dur)}</span>` : ''}${m.fav ? '<span class="f">♥</span>' : ''}</div>`).join('');
+}
+function show() {
+  const main = $('#main');
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  $('#back').hidden = !S.album; $('#logo').hidden = !!S.album;
+  if (S.album) {
+    const a = S.albums.find(x => x.id === S.album);
+    $('#title').textContent = a.name;
+    main.innerHTML = grid(a.items.map(id => S.byId.get(id)).filter(Boolean), false);
+  } else if (S.tab === 'albums') {
+    $('#title').textContent = 'アルバム';
+    main.innerHTML = `<div class="albums">${S.albums.map(a => { const cv = S.byId.get(a.cover) || S.byId.get(a.items[0]);
+      return `<div class="a" data-album="${a.id}"><div class="cv">${cv ? `<img loading="lazy" src="${tu(cv)}" alt="">` : ''}</div><b>${esc(a.name)}</b><small>${a.items.length}件</small></div>`; }).join('')}</div>`;
+  } else {
+    $('#title').textContent = 'Kasane';
+    main.innerHTML = grid(S.all, true);
+  }
+  io?.disconnect();
+  io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) fill(e.target); }), { rootMargin: '800px 0px' });
+  document.querySelectorAll('.grid').forEach(g => io.observe(g));
+  scrollTo(0, 0);
+}
+$('#tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { S.tab = b.dataset.tab; S.album = null; show(); } };
+$('#back').onclick = () => { S.album = null; show(); };
+$('#main').onclick = e => {
+  const a = e.target.closest('[data-album]');
+  if (a) { S.album = +a.dataset.album; show(); return; }
+  const c = e.target.closest('[data-i]');
+  if (c) openViewer(+c.dataset.i);
+};
+
+// 大きく見る：左右にスワイプで前後、タップで操作を出す・隠す
+function openViewer(i) { S.i = i; $('#viewer').hidden = false; document.body.style.overflow = 'hidden'; paint(); }
+function closeViewer() { $('#viewer').hidden = true; document.body.style.overflow = ''; $('#vStage').innerHTML = ''; }
+function pane(m) {
+  if (m.video) return m.play ? `<video src="${fu(m)}" controls playsinline autoplay poster="${tu(m)}"></video>` : `<img src="${tu(m)}" alt=""><p>この動画はスマホでは流せません</p>`;
+  return `<img src="${tu(m)}" data-big="${pu(m)}" alt="">`;
+}
+function paint() {
+  const m = S.list[S.i];
+  if (!m) { closeViewer(); return; }
+  $('#vStage').innerHTML = `<div class="pane">${pane(m)}</div>`;
+  const img = $('#vStage img[data-big]');
+  if (img) { const big = new Image(); big.onload = () => { if (S.list[S.i] === m) img.src = big.src; }; big.src = img.dataset.big; }
+  $('#vInfo').innerHTML = `${fmt(m.taken)}<br>${S.i + 1} / ${S.list.length}`;
+  const canSave = m.video || S.download;
+  $('#vSave').hidden = !canSave;
+  if (canSave) $('#vSave').href = fu(m, true);
+  const n = S.list[S.i + 1];
+  if (n && !n.video) new Image().src = pu(n);
+}
+$('#vClose').onclick = closeViewer;
+let tx = null, ty = 0, moved = false;
+$('#vStage').addEventListener('touchstart', e => { if (e.touches.length !== 1) { tx = null; return; } tx = e.touches[0].clientX; ty = e.touches[0].clientY; moved = false; }, { passive: true });
+$('#vStage').addEventListener('touchmove', e => {
+  if (tx === null) return;
+  const dx = e.touches[0].clientX - tx;
+  if (Math.abs(dx) > 10) { moved = true; $('#vStage .pane').style.transform = `translateX(${dx}px)`; }
+}, { passive: true });
+$('#vStage').addEventListener('touchend', e => {
+  if (tx === null) return;
+  const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty;
+  tx = null;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) { const ni = S.i + (dx < 0 ? 1 : -1); if (ni >= 0 && ni < S.list.length) { S.i = ni; paint(); return; } }
+  else if (dy > 120 && Math.abs(dy) > Math.abs(dx)) { closeViewer(); return; }
+  const p = $('#vStage .pane'); if (p) p.style.transform = '';
+  if (!moved && !e.target.closest('video')) $('#viewer').classList.toggle('bare');
+});
+document.addEventListener('keydown', e => {
+  if ($('#viewer').hidden) return;
+  if (e.key === 'ArrowRight' && S.i < S.list.length - 1) { S.i++; paint(); }
+  else if (e.key === 'ArrowLeft' && S.i > 0) { S.i--; paint(); }
+  else if (e.key === 'Escape') closeViewer();
+});
+load();
+</script>
+</body>
+</html>
