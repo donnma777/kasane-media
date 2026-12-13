@@ -1,6 +1,7 @@
 """Kasane（重）の中身：写真・動画のライブラリと、画面（ブラウザの画面）に返す API。
 この PC の中だけ（127.0.0.1）で待つ。ほかのサイトから書き換えられないように、Host と X-MP を確かめる。"""
 import hashlib
+from datetime import datetime
 import hmac
 import json
 import mimetypes
@@ -909,7 +910,7 @@ class LanView:
         self.lock = threading.Lock()
 
     def conf(self):
-        return {'on': False, 'host': '', 'port': LAN_PORT, 'token': '', 'scope': 'all', 'albums': [], 'download': False,
+        return {'on': False, 'host': '', 'port': LAN_PORT, 'token': '', 'scope': 'all', 'albums': [], 'download': False, 'upload': False,
                 **(lib.get_setting('lan_view') or {})}
 
     @staticmethod
@@ -935,7 +936,7 @@ class LanView:
     def status(self):
         c = self.conf()
         url = f"http://{c['host']}:{c['port']}/m?k={c['token']}" if c['host'] and c['token'] else ''
-        return {**{k: c[k] for k in ('on', 'host', 'port', 'scope', 'albums', 'download')}, 'url': url,
+        return {**{k: c[k] for k in ('on', 'host', 'port', 'scope', 'albums', 'download', 'upload')}, 'url': url,
                 'running': self.server is not None, 'error': self.error, 'addresses': self.addresses()}
 
     def start(self):
@@ -980,6 +981,8 @@ class LanView:
             c['albums'] = [int(x) for x in body['albums'] if str(x).isdigit()]
         if 'download' in body:
             c['download'] = bool(body['download'])
+        if 'upload' in body:
+            c['upload'] = bool(body['upload'])
         if 'on' in body:
             c['on'] = bool(body['on'])
         if c['on'] and not c['host']:
@@ -1019,14 +1022,96 @@ class MobileHandler(Handler):
     画面のほかは合言葉（k）がないと何も返さない。Kasane のふつうの画面・API は出さない"""
     def _check(self, write):
         url = urlparse(self.path)
-        if write:
-            raise ApiError(403, '見るだけです')
-        if url.path in ('/', '/m', '/static/icon.png', '/m.webmanifest'):
+        if write and not (url.path == '/m/upload' and LAN.conf()['upload']):
+            raise ApiError(403, '見るだけです')   # 書き込めるのは「スマホから送る」をオンにしたときの /m/upload だけ
+        if not write and url.path in ('/', '/m', '/static/icon.png', '/m.webmanifest'):
             return
         key = str(self.headers.get('X-Kasane-Key') or (parse_qs(url.query).get('k') or [''])[0])
         c = LAN.conf()
         if not (c['token'] and secrets.compare_digest(key, c['token'])):
             raise ApiError(403, '合言葉が違います（QR コードを読み直してください）')
+
+    def route_post(self, path, q):
+        if path != '/m/upload':
+            raise ApiError(403, '見るだけです')
+        from urllib.parse import unquote
+        name = os.path.basename(unquote(self.headers.get('X-Name') or '').replace('\\', '/')).strip()
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).strip(' .')
+        if not name or not media.kind_of(name):
+            raise ApiError(400, '写真・動画のファイルではありません')
+        n = int(self.headers.get('Content-Length') or -1)
+        if n < 0:
+            raise ApiError(411, '大きさがわかりません')
+        dest = default_import_dest()
+        tmpdir = os.path.join(dest, '.kasane-upload')
+        os.makedirs(tmpdir, exist_ok=True)
+        tmp = os.path.join(tmpdir, f'{secrets.token_hex(6)}-{name}')
+        try:
+            left = n
+            with open(tmp, 'wb') as f:
+                while left > 0:
+                    buf = self.rfile.read(min(left, 1 << 20))
+                    if not buf:
+                        raise ApiError(400, '途中で切れました')
+                    f.write(buf)
+                    left -= len(buf)
+            try:
+                mod = float(self.headers.get('X-Modified') or 0) / 1000   # スマホのファイルの日付（ミリ秒）
+                if 0 < mod < time.time() + 86400:
+                    os.utime(tmp, (mod, mod))
+            except ValueError:
+                pass
+            meta = media.read_meta(tmp, os.stat(tmp))
+            d = datetime.fromtimestamp(meta['taken'])
+            fmt = importer.PATTERNS.get(lib.get_setting('import_pattern') or 'month', importer.PATTERNS['month'])
+            folder = os.path.join(dest, *(d.strftime(x) for x in fmt))
+            os.makedirs(folder, exist_ok=True)
+            final = os.path.join(folder, name)
+            if os.path.exists(final) and os.path.getsize(final) == n:
+                os.remove(tmp)
+                return self._json({'ok': True, 'skipped': True, 'name': name})
+            final = importer._unique(final)
+            os.replace(tmp, final)
+            ensure_library_folder(dest)
+            row = media.read_meta(final, os.stat(final))
+            row.update(taken=meta['taken'], taken_src=meta['taken_src'])   # 移したあとに読むと「作った日」になることがあるため、先に読んだ日付を使う
+            lib.upsert([row])
+            lib.bump()
+            return self._json({'ok': True, 'name': os.path.basename(final)})
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            try:
+                os.rmdir(tmpdir)
+            except OSError:
+                pass
+
+    def _zip(self, items, name):
+        """まとめて ZIP で返す（圧縮しない・作りながら送る）"""
+        import zipfile
+        from urllib.parse import quote
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/zip')
+        self.send_header('Content-Disposition', f"attachment; filename*=UTF-8''{quote(name)}")
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        self.close_connection = True
+        used = set()
+        with zipfile.ZipFile(self.wfile, 'w', zipfile.ZIP_STORED, allowZip64=True) as z:
+            for m in items:
+                if not os.path.isfile(m['path']):
+                    continue
+                arc, ext = os.path.splitext(m['name'])
+                a, k = m['name'], 1
+                while a.lower() in used:
+                    k += 1
+                    a = f'{arc} ({k}){ext}'
+                used.add(a.lower())
+                z.write(m['path'], a)
 
     def route_get(self, path, q):
         if path in ('/', '/m'):
@@ -1038,14 +1123,42 @@ class MobileHandler(Handler):
                                'background_color': '#121318', 'theme_color': '#121318',
                                'icons': [{'src': '/static/icon.png', 'sizes': '256x256', 'type': 'image/png'}]})
         ms, albums = LAN.shown()
+        if path == '/m/zip':
+            if not LAN.conf()['download']:
+                raise ApiError(403, '元のファイルは保存できない設定です')
+            byid = {m['id']: m for m in ms}
+            aid = (q.get('album') or [''])[0]
+            if aid:
+                a = next((x for x in albums if str(x['id']) == aid), None)
+                if not a:
+                    raise ApiError(404, 'アルバムが見つかりません')
+                ids, name = a['items'], a['name']
+            else:
+                ids = [int(x) for x in (q.get('ids') or [''])[0].split(',') if x.isdigit()]
+                name = 'Kasane'
+            items = [byid[i] for i in dict.fromkeys(ids) if i in byid]
+            if not items:
+                raise ApiError(404, '保存できるものがありません')
+            name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name) or 'Kasane'
+            return self._zip(items, f'{name}.zip')
         if path == '/m/api/media':
+            roots = sorted(lib.folders(), key=len, reverse=True)
+            dirs, dix = [], {}
             rows = []
             for m in ms:
+                r = next((f for f in roots if _under(m['folder'], [f])), None)
+                rel = os.path.basename(r.rstrip('\\/')) or r if r else os.path.basename(m['folder'])
+                if r and os.path.normcase(m['folder']) != os.path.normcase(r):
+                    rel += '/' + os.path.relpath(m['folder'], r).replace('\\', '/')
+                if rel not in dix:
+                    dix[rel] = len(dirs)
+                    dirs.append(rel)
                 w, h = dims(m)
                 rows.append([m['id'], 1 if m['kind'] == 'video' else 0, round(taken(m)), w, h, round(m['duration'] or 0, 1),
                              m['fav'] or 0, int(m['mtime'] or 0), int(m['rotate'] or 0) % 360,
-                             1 if ('.' + m['ext']) in media.PLAYABLE else 0])
-            return self._json({'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'fav', 'mtime', 'rot', 'play'], 'rows': rows,
+                             1 if ('.' + m['ext']) in media.PLAYABLE else 0, dix[rel]])
+            return self._json({'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'fav', 'mtime', 'rot', 'play', 'dir'], 'rows': rows, 'dirs': dirs,
+                               'upload': LAN.conf()['upload'],
                                'albums': [{'id': a['id'], 'name': a['name'], 'cover': a['cover'], 'items': a['items']} for a in albums],
                                'download': LAN.conf()['download'], 'ver': lib.version})
         m = re.fullmatch(r'/m/(thumb|preview|file)/(\d+)', path)

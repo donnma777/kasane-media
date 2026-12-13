@@ -160,7 +160,7 @@ function currentList() {
   else if (S.view === 'game') xs = xs.filter(x => x.cap && gameName(x.game) === S.arg && (!S.capKind || x.cap === S.capKind));
   else if (S.view === 'fav') xs = xs.filter(x => x.fav);
   else if (S.view === 'label') xs = xs.filter(x => x.labels.includes(S.arg));
-  else if (S.view === 'folder') { const p = S.arg.toLowerCase() + '\\'; xs = xs.filter(x => x.folder.toLowerCase() === S.arg.toLowerCase() || x.folder.toLowerCase().startsWith(p)); }
+  else if (S.view === 'folder') { const a = S.arg.toLowerCase(), p = a + '\\'; xs = xs.filter(x => x.folder.toLowerCase() === a || S.deep && x.folder.toLowerCase().startsWith(p)); }
   else if (S.view === 'place') xs = xs.filter(x => x.place === S.arg);
   else if (S.view === 'hidden') xs = S.hid;
   else if (S.view === 'album') {   // アルバムは自分で決めた順のまま
@@ -263,8 +263,9 @@ function render(rebuild = false) {
     S.list = currentList();
     const nv = S.list.filter(x => x.video).length;
     $('#viewSub').textContent = S.list.length ? `${S.list.length.toLocaleString()}件${nv && nv < S.list.length ? `（動画 ${nv}）` : ''}` : '';
-    if (!S.list.length) {
-      c.innerHTML = `<div class="empty"><p>${S.search ? '見つかりませんでした。' : S.view === 'fav' ? 'お気に入りはまだありません。写真を大きく見て ♡ か F キーで付けられます。'
+    const fstrip = S.view === 'folder' ? folderStrip() : '';
+    if (!S.list.length && !fstrip.includes('data-sub')) {
+      c.innerHTML = fstrip + `<div class="empty"><p>${S.search ? '見つかりませんでした。' : S.view === 'fav' ? 'お気に入りはまだありません。写真を大きく見て ♡ か F キーで付けられます。'
         : S.view === 'album' ? 'まだ空です。写真を選んで「アルバムへ」から足せます。'
         : S.view === 'hidden' ? '非表示にしたものはありません。<br>見せたくない写真・動画は、選んで右クリック →「非表示にする」（または H キー）で、ふつうの画面・思い出・スマホで見る画面などから外せます。ファイルはそのままで、ここから戻せます。' : 'まだありません。'}</p></div>`;
       G.spacer = null; updateSelbar(); return;
@@ -275,12 +276,14 @@ function render(rebuild = false) {
     G.mem = S.view === 'timeline' && !S.search && S.mode !== 'list' ? memories() : [];
     G.top = G.mem.length ? 262 : 0;
     if (G.mem.length) G.spacer.insertAdjacentHTML('afterbegin', memHtml(G.mem));
+    if (fstrip) { G.spacer.insertAdjacentHTML('afterbegin', fstrip); G.top = G.spacer.firstElementChild.offsetHeight + 4; }
     layout();
   }
   draw();
   updateSelbar();
 }
 function layout() {
+  const fs = G.spacer && $('.fstrip', G.spacer); if (fs) G.top = fs.offsetHeight + 4;   // 幅が変わると下のフォルダの段の数も変わる
   if (S.mode === 'list') return layoutList();
   const ct = $('#content');
   const W = ct.clientWidth - 36, gap = 4;
@@ -320,7 +323,7 @@ const ROW = 46, LHEAD = 36;
 function layoutList() {
   const W = $('#content').clientWidth - 36;
   const L = S.list, items = [], grp = grouped();
-  let y = 6;
+  let y = 6 + (G.top || 0);
   for (let i = 0; i < L.length;) {
     let j = i + 1;
     if (grp) { if (i) y += 12; const k = groupKey(L[i].taken); while (j < L.length && groupKey(L[j].taken) === k) j++; items.push({ h: true, y, by: y, x: 18, w: W, start: i, end: j, ts: L[i].taken, key: 'h' + i }); y += LHEAD; }
@@ -601,6 +604,42 @@ function showMenu(x, y, items) {
 document.addEventListener('mousedown', e => { if (!e.target.closest('#menu')) $('#menu').hidden = true; });
 
 // ---------- フォルダ ----------
+// たどる：開いたフォルダの上に、パンくず（読み込むフォルダから）と下のフォルダを並べる。ふつうはそのフォルダの中だけを出す
+S.deep = localStorage.getItem('ks.deep') === '1';
+const rootOf = f => S.roots.find(r => f.toLowerCase() === r.toLowerCase() || f.toLowerCase().startsWith(r.toLowerCase() + '\\'));
+function folderParent(f) {
+  const r = rootOf(f);
+  if (!r || f.toLowerCase() === r.toLowerCase()) return null;
+  return f.slice(0, f.lastIndexOf('\\'));
+}
+function subFolders(f) {   // すぐ下のフォルダ：{path, n（下も全部）, last}
+  const a = f.toLowerCase() + '\\', by = new Map();
+  for (const x of S.all) {
+    const lf = x.folder.toLowerCase();
+    if (!lf.startsWith(a)) continue;
+    const name = x.folder.slice(a.length).split('\\')[0];
+    const path = f + '\\' + name;
+    const e = by.get(name) || { path, name, n: 0, last: null };
+    e.n++; if (!e.last || x.taken > e.last.taken) e.last = x;
+    by.set(name, e);
+  }
+  return [...by.values()].sort((p, q) => p.name.localeCompare(q.name, 'ja', { numeric: true }));
+}
+function folderStrip() {
+  const f = S.arg, r = rootOf(f) || f;
+  const parts = [{ path: r, name: r.split('\\').pop() || r }];
+  for (const seg of f.slice(r.length).split('\\').filter(Boolean)) parts.push({ path: parts[parts.length - 1].path + '\\' + seg, name: seg });
+  const subs = subFolders(f);
+  const direct = S.all.filter(x => x.folder.toLowerCase() === f.toLowerCase()).length;
+  return `<div class="fstrip"><div class="crumbs"><button class="ghost" data-crumb="">フォルダ</button>${parts.map((p, i) => `<span>›</span>${i === parts.length - 1 ? `<b>${esc(p.name)}</b>` : `<button class="ghost" data-crumb="${esc(p.path)}">${esc(p.name)}</button>`}`).join('')}
+    <small>${subs.length ? `フォルダ ${subs.length} · ` : ''}ここに ${direct}件</small></div>
+    ${subs.length ? `<div class="subs">${subs.map(e => `<div class="sub" data-sub="${esc(e.path)}" title="${esc(e.path)}"><img src="${tu(e.last)}" alt=""><span><b>📁 ${esc(e.name)}</b><small>${e.n.toLocaleString()}件</small></span></div>`).join('')}</div>` : ''}
+    ${!direct && !S.deep && subs.length ? '<p class="muted small">このフォルダには、じかに入っている写真・動画はありません（下のフォルダを開くか、右上の「下のフォルダの中も出す」）。</p>' : ''}</div>`;
+}
+$('#content').addEventListener('click', e => {
+  const s = e.target.closest('[data-sub]'); if (s) { navigate('folder', s.dataset.sub); return; }
+  const c = e.target.closest('[data-crumb]'); if (c) navigate(c.dataset.crumb ? 'folder' : 'folders', c.dataset.crumb || null);
+});
 function renderFolders(c) {
   const by = new Map();
   for (const x of S.all) { const e = by.get(x.folder) || { n: 0, last: null }; e.n++; if (!e.last || x.taken > e.last.taken) e.last = x; by.set(x.folder, e); }
@@ -913,7 +952,7 @@ $('#labelNav').oncontextmenu = e => {
     { label: 'このラベルを消す…', fn: async () => { if (await ask(`ラベル「${name}」を全部の写真・動画から外しますか？（写真・動画はそのまま）`, '外す')) { await api('/api/labels', { delete: name }); if (S.view === 'label') S.view = 'timeline'; await loadMedia(); } } },
   ]);
 };
-$('#btnBack').onclick = () => navigate(PARENT[S.view]
+$('#btnBack').onclick = () => S.view === 'folder' && folderParent(S.arg) ? navigate('folder', folderParent(S.arg)) : navigate(PARENT[S.view]
   || (S.prev?.view && !SUB_VIEWS.includes(S.prev.view) ? S.prev.view : 'timeline'));
 $('#albumNav').onclick = e => { const b = e.target.closest('[data-album]'); if (b) navigate('album', +b.dataset.album); const sm = e.target.closest('[data-smart]'); if (sm) navigate('smart', +sm.dataset.smart); };
 let searchT;
@@ -1237,7 +1276,8 @@ function drawViewActions() {
     $('#simLevel').value = S.simLevel || '2';
     $('#simLevel').onchange = e => { S.simLevel = e.target.value; render(true); };
   } else if (S.view === 'folder') {
-    box.innerHTML = '<button class="ghost" data-fa="private" title="フォルダごと、ふだんは出さないようにする">このフォルダを隠す</button>';
+    box.innerHTML = `<label class="chk small" title="下のフォルダの写真・動画もまとめて並べる"><input type="checkbox" id="fDeep"${S.deep ? ' checked' : ''}> 中のフォルダも</label><button class="ghost" data-fa="private" title="フォルダごと、ふだんは出さないようにする">このフォルダを隠す</button>`;
+    $('#fDeep').onchange = e => { S.deep = e.target.checked; localStorage.setItem('ks.deep', S.deep ? '1' : '0'); render(true); };
   } else if (S.view === 'smart') {
     box.innerHTML = `<span class="muted small" title="${esc(smartOf(S.arg)?.q || '')}">条件：${esc(smartOf(S.arg)?.q || '')}</span><button class="ghost" data-ma="cond">条件を変える</button><button class="ghost" data-ma="rename">名前を変える</button><button class="ghost" data-ma="export">書き出す</button><button class="ghost" data-ma="delete">消す</button>`;
   } else if (S.view === 'captures' || S.view === 'game') {
@@ -1606,6 +1646,7 @@ function drawLan(st) {
   $('#lanAlbums').hidden = st.scope !== 'albums';
   $('#lanAlbums').innerHTML = S.albums.map(a => `<label class="chk"><input type="checkbox" data-lan-album="${a.id}"${st.albums.includes(a.id) ? ' checked' : ''}> ${esc(a.name)}</label>`).join('') || '<p class="muted">アルバムがまだありません。</p>';
   $('#lanDl').checked = st.download;
+  $('#lanUp').checked = st.upload;
   $('#lanUrl').textContent = st.running ? st.url : '';
   $('#lanErr').textContent = st.error || '';
   const cv = $('#lanQr'), g = cv.getContext('2d');
@@ -1619,6 +1660,7 @@ $('#lanHost').onchange = e => setLan({ host: e.target.value });
 $$('[name=lanScope]').forEach(r => { r.onchange = () => setLan({ scope: r.value }); });
 $('#lanAlbums').onchange = () => setLan({ albums: $$('[data-lan-album]:checked').map(x => +x.dataset.lanAlbum) });
 $('#lanDl').onchange = e => setLan({ download: e.target.checked });
+$('#lanUp').onchange = e => setLan({ upload: e.target.checked });
 $('#lanNew').onclick = async () => { if (await ask('QR コードを作り直しますか？（前の QR コードで開いていたスマホは見られなくなります）', '作り直す')) setLan({ new_token: true }); };
 
 // ---------- 読み込みの様子（裏で読み込んでいるあいだは、ときどき一覧を読み直す） ----------

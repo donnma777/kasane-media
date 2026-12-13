@@ -19,7 +19,7 @@ header { position: sticky; top: 0; z-index: 5; background: #121318ee; backdrop-f
 header img { width: 26px; height: 26px; }
 header .tt { font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tabs { display: flex; gap: 4px; }
-.tabs button { padding: 6px 12px; background: transparent; color: var(--muted); }
+.tabs button { padding: 6px 10px; background: transparent; color: var(--muted); }
 .tabs button.on { background: var(--bg3); color: var(--text); }
 #back { padding: 4px 12px; font-size: 20px; background: transparent; }
 .mh { padding: 14px 12px 6px; font-weight: 700; }
@@ -47,6 +47,27 @@ header .tt { font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; t
 .vbar .info { flex: 1; min-width: 0; font-size: 13px; color: #ddd; }
 #viewer.bare .vbar { opacity: 0; pointer-events: none; }
 .vbar { transition: opacity .2s; }
+.hb { padding: 4px 10px; font-size: 14px; }
+#tools { display: flex; gap: 4px; }
+.crumbs { padding: 10px 12px 2px; color: var(--muted); font-size: 13px; overflow-x: auto; white-space: nowrap; }
+.crumbs a { color: var(--text); }
+.crumbs a:last-child { font-weight: 700; }
+.dirs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 10px 12px 14px; }
+.dirs .d { display: flex; align-items: center; gap: 10px; background: var(--bg2); border-radius: 10px; padding: 6px; min-width: 0; }
+.dirs .d .cv { width: 44px; height: 44px; flex: none; border-radius: 6px; overflow: hidden; background: var(--bg3); display: grid; place-items: center; }
+.dirs .d img { width: 100%; height: 100%; object-fit: cover; }
+.dirs .d div:last-child { min-width: 0; }
+.dirs .d b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+.dirs .d small { color: var(--muted); }
+.grid .c.on::after { content: '✓'; position: absolute; inset: 0; background: #7c8cff55; border: 3px solid var(--accent); display: grid; place-items: start end; padding: 2px 6px; font-weight: 700; }
+#selBar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; gap: 8px; align-items: center; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: #191b22f2; border-top: 1px solid #fff1; }
+#selBar span { flex: 1; }
+#selBar .go { background: var(--accent); color: #fff; }
+body.selecting main { padding-bottom: 70px; }
+#up { position: fixed; left: 12px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 30; background: var(--bg2); border-radius: 12px; padding: 12px 14px; box-shadow: 0 6px 24px #0008; }
+#up .bar { height: 6px; border-radius: 3px; background: var(--bg3); margin-top: 8px; overflow: hidden; }
+#up .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.allsave { display: flex; justify-content: flex-end; padding: 8px 12px 4px; }
 </style>
 </head>
 <body>
@@ -54,8 +75,12 @@ header .tt { font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; t
   <button id="back" hidden>‹</button>
   <img src="/static/icon.png" alt="" id="logo">
   <span class="tt" id="title">Kasane</span>
-  <div class="tabs" id="tabs"><button data-tab="photos" class="on">写真</button><button data-tab="albums">アルバム</button></div>
+  <div class="tabs" id="tabs"><button data-tab="photos" class="on">写真</button><button data-tab="albums" id="tabAlb">アルバム</button><button data-tab="dirs">フォルダ</button></div>
+  <div id="tools"><button class="hb" id="btnUp" hidden title="スマホから送る">＋</button><button class="hb" id="btnSel" hidden>選ぶ</button></div>
 </header>
+<input type="file" id="upFile" accept="image/*,video/*" multiple hidden>
+<div id="selBar" hidden><span id="selN">0件</span><button id="selAll">全部</button><button class="go" id="selSave">保存（ZIP）</button><button id="selEnd">やめる</button></div>
+<div id="up" hidden><div id="upMsg"></div><div class="bar"><i id="upBar"></i></div></div>
 <main id="main"><p class="msg">読み込んでいます…</p></main>
 <div id="viewer" hidden>
   <div class="vbar top"><button id="vClose">✕</button><div class="info" id="vInfo"></div></div>
@@ -72,14 +97,14 @@ const qk = new URLSearchParams(location.search).get('k');
 if (qk) { localStorage.setItem('kasane.key', qk); history.replaceState(null, '', '/m'); }
 const KEY = localStorage.getItem('kasane.key') || '';
 const K = 'k=' + encodeURIComponent(KEY);
-const S = { all: [], byId: new Map(), albums: [], tab: 'photos', album: null, list: [], i: -1, download: false };
+const S = { all: [], byId: new Map(), albums: [], tab: 'photos', album: null, dir: '', list: [], i: -1, download: false, upload: false, sel: null };
 const tu = m => `/m/thumb/${m.id}?${K}&v=${m.mtime}_${m.rot}`;
 const pu = m => `/m/preview/${m.id}?${K}&v=${m.mtime}_${m.rot}`;
 const fu = (m, dl) => `/m/file/${m.id}?${K}${dl ? '&dl=1' : ''}`;
 const fmt = ts => { const d = new Date(ts * 1000); return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日（${WD[d.getDay()]}） ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const dur = s => { s = Math.round(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
-async function load() {
+async function load(keep) {
   if (!KEY) { $('#main').innerHTML = '<p class="msg">PC の Kasane の「設定 → スマホで見る」の QR コードを読んでください。</p>'; return; }
   let r;
   try {
@@ -88,12 +113,35 @@ async function load() {
     r = await res.json();
   } catch (e) { $('#main').innerHTML = `<p class="msg">開けませんでした：${esc(e.message)}<br>PC の Kasane が開いていて、同じ Wi-Fi につないでいるか確かめてください。</p>`; return; }
   const ix = Object.fromEntries(r.fields.map((f, i) => [f, i]));
-  S.all = r.rows.map(a => ({ id: a[ix.id], video: !!a[ix.video], taken: a[ix.taken], w: a[ix.w], h: a[ix.h], dur: a[ix.dur], fav: !!a[ix.fav], mtime: a[ix.mtime], rot: a[ix.rot], play: !!a[ix.play] }));
+  const dirs = r.dirs || [];
+  S.all = r.rows.map(a => ({ id: a[ix.id], video: !!a[ix.video], taken: a[ix.taken], w: a[ix.w], h: a[ix.h], dur: a[ix.dur], fav: !!a[ix.fav], mtime: a[ix.mtime], rot: a[ix.rot], play: !!a[ix.play], dir: dirs[a[ix.dir]] || '' }));
   S.all.sort((a, b) => b.taken - a.taken);
   S.byId = new Map(S.all.map(m => [m.id, m]));
-  S.albums = r.albums; S.download = r.download;
-  $('#tabs').hidden = !S.albums.length;
-  show();
+  S.albums = r.albums; S.download = r.download; S.upload = !!r.upload;
+  $('#tabAlb').hidden = !S.albums.length;
+  if (S.tab === 'albums' && !S.albums.length) S.tab = 'photos';
+  if (S.album && !S.albums.some(a => a.id === S.album)) S.album = null;
+  $('#btnUp').hidden = !S.upload; $('#btnSel').hidden = !S.download;
+  show(keep);
+}
+
+// フォルダ：いまの場所のすぐ下のフォルダ（中の件数・表紙）と、ここにじかに入っているもの
+function folderView() {
+  const p = S.dir, pre = p ? p + '/' : '';
+  const subs = new Map();
+  for (const m of S.all) {
+    if (p && m.dir !== p && !m.dir.startsWith(pre)) continue;
+    if (m.dir === p) continue;
+    const name = m.dir.slice(pre.length).split('/')[0];
+    const s = subs.get(name) || { n: 0, cv: m };
+    s.n++; subs.set(name, s);
+  }
+  const parts = p ? p.split('/') : [];
+  const crumbs = `<div class="crumbs"><a data-dir="">フォルダ</a>${parts.map((x, i) => ` › <a data-dir="${esc(parts.slice(0, i + 1).join('/'))}">${esc(x)}</a>`).join('')}</div>`;
+  const tiles = subs.size ? `<div class="dirs">${[...subs].sort((a, b) => a[0].localeCompare(b[0], 'ja', { numeric: true })).map(([name, s]) =>
+    `<a class="d" data-dir="${esc(pre + name)}"><span class="cv"><img loading="lazy" src="${tu(s.cv)}" alt=""></span><div><b>${esc(name)}</b><small>${s.n}件</small></div></a>`).join('')}</div>` : '';
+  const here = S.all.filter(m => m.dir === p);
+  return crumbs + tiles + (here.length || !subs.size ? grid(here, false) : (S.list = [], ''));
 }
 
 // 一覧：月ごと。画面に近づいた月から絵を出す（何千枚でも重くならないように）
@@ -118,14 +166,20 @@ function fill(el) {
   const a = +el.dataset.from, b = +el.dataset.to;
   el.innerHTML = S.list.slice(a, b).map((m, k) => `<div class="c" data-i="${a + k}"><img loading="lazy" src="${tu(m)}" alt="" onerror="this.remove()">${m.video ? `<span class="v">▶ ${dur(m.dur)}</span>` : ''}${m.fav ? '<span class="f">♥</span>' : ''}</div>`).join('');
 }
-function show() {
-  const main = $('#main');
+function show(keep) {
+  const main = $('#main'), y = scrollY;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
-  $('#back').hidden = !S.album; $('#logo').hidden = !!S.album;
+  const deep = !!S.album || S.tab === 'dirs' && !!S.dir;
+  $('#back').hidden = !deep; $('#logo').hidden = deep;
+  $('#title').style.visibility = S.tab === 'dirs' && !S.album ? 'hidden' : '';   // フォルダはパンくずで場所がわかる
   if (S.album) {
     const a = S.albums.find(x => x.id === S.album);
     $('#title').textContent = a.name;
-    main.innerHTML = grid(a.items.map(id => S.byId.get(id)).filter(Boolean), false);
+    const list = a.items.map(id => S.byId.get(id)).filter(Boolean);
+    main.innerHTML = (S.download && list.length ? `<div class="allsave"><button id="albSave">全部保存（ZIP・${list.length}件）</button></div>` : '') + grid(list, false);
+  } else if (S.tab === 'dirs') {
+    $('#title').textContent = S.dir ? S.dir.split('/').pop() : 'フォルダ';
+    main.innerHTML = folderView();
   } else if (S.tab === 'albums') {
     $('#title').textContent = 'アルバム';
     main.innerHTML = `<div class="albums">${S.albums.map(a => { const cv = S.byId.get(a.cover) || S.byId.get(a.items[0]);
@@ -137,15 +191,73 @@ function show() {
   io?.disconnect();
   io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) fill(e.target); }), { rootMargin: '800px 0px' });
   document.querySelectorAll('.grid').forEach(g => io.observe(g));
-  scrollTo(0, 0);
+  scrollTo(0, keep ? y : 0);
+  if (S.sel) selPaint();
 }
-$('#tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { S.tab = b.dataset.tab; S.album = null; show(); } };
-$('#back').onclick = () => { S.album = null; show(); };
+$('#tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { S.tab = b.dataset.tab; S.album = null; S.dir = ''; show(); } };
+$('#back').onclick = () => {
+  if (S.album) S.album = null;
+  else if (S.tab === 'dirs') S.dir = S.dir.includes('/') ? S.dir.slice(0, S.dir.lastIndexOf('/')) : '';
+  show();
+};
 $('#main').onclick = e => {
+  if (e.target.closest('#albSave')) { save(`album=${S.album}`); return; }
+  const d = e.target.closest('[data-dir]');
+  if (d) { S.dir = d.dataset.dir; show(); return; }
   const a = e.target.closest('[data-album]');
   if (a) { S.album = +a.dataset.album; show(); return; }
   const c = e.target.closest('[data-i]');
-  if (c) openViewer(+c.dataset.i);
+  if (!c) return;
+  if (S.sel) { const id = S.list[+c.dataset.i].id; S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); selPaint(); return; }
+  openViewer(+c.dataset.i);
+};
+
+// まとめて保存：選んだもの・アルバムを ZIP で
+function save(q) { const a = document.createElement('a'); a.href = `/m/zip?${K}&${q}`; a.download = ''; document.body.append(a); a.click(); a.remove(); }
+function selPaint() {
+  $('#selBar').hidden = !S.sel; document.body.classList.toggle('selecting', !!S.sel);
+  $('#btnSel').textContent = S.sel ? 'やめる' : '選ぶ';
+  if (!S.sel) { document.querySelectorAll('.grid .c.on').forEach(c => c.classList.remove('on')); return; }
+  document.querySelectorAll('.grid .c[data-i]').forEach(c => c.classList.toggle('on', S.sel.has(S.list[+c.dataset.i]?.id)));
+  $('#selN').textContent = `${S.sel.size}件`;
+  $('#selSave').disabled = !S.sel.size;
+}
+$('#btnSel').onclick = () => { S.sel = S.sel ? null : new Set(); selPaint(); };
+$('#selEnd').onclick = () => { S.sel = null; selPaint(); };
+$('#selAll').onclick = () => { const all = S.list.every(m => S.sel.has(m.id)); S.list.forEach(m => all ? S.sel.delete(m.id) : S.sel.add(m.id)); selPaint(); };
+$('#selSave').onclick = () => { if (S.sel.size) save('ids=' + [...S.sel].join(',')); };
+new MutationObserver(() => { if (S.sel) selPaint(); }).observe($('#main'), { childList: true, subtree: true });
+
+// スマホから送る：1つずつ送って、終わったら一覧を読み直す
+$('#btnUp').onclick = () => $('#upFile').click();
+function send(f, onp) {
+  return new Promise((ok, ng) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', '/m/upload');
+    x.setRequestHeader('X-Kasane-Key', KEY);
+    x.setRequestHeader('X-Name', encodeURIComponent(f.name));
+    x.setRequestHeader('X-Modified', String(f.lastModified || 0));
+    x.upload.onprogress = e => e.lengthComputable && onp(e.loaded / e.total);
+    x.onload = () => { let r = {}; try { r = JSON.parse(x.responseText); } catch {} x.status === 200 ? ok(r) : ng(new Error(r.error || x.status)); };
+    x.onerror = () => ng(new Error('つながりませんでした'));
+    x.send(f);
+  });
+}
+$('#upFile').onchange = async e => {
+  const fs = [...e.target.files]; e.target.value = '';
+  if (!fs.length) return;
+  const total = fs.reduce((t, f) => t + f.size, 0) || 1;
+  let done = 0, sent = 0, skip = 0; const errs = [];
+  $('#up').hidden = false;
+  for (const [i, f] of fs.entries()) {
+    $('#upMsg').textContent = `送っています ${i + 1} / ${fs.length}：${f.name}`;
+    try { const r = await send(f, p => { $('#upBar').style.width = `${(done + f.size * p) / total * 100}%`; }); r.skipped ? skip++ : sent++; }
+    catch (err) { errs.push(`${f.name}：${err.message}`); }
+    done += f.size; $('#upBar').style.width = `${done / total * 100}%`;
+  }
+  $('#upMsg').textContent = `${sent}件 送りました` + (skip ? `（${skip}件はもうありました）` : '') + (errs.length ? `／送れなかったもの：${errs.join('、')}` : '');
+  setTimeout(() => { $('#up').hidden = true; $('#upBar').style.width = '0'; }, errs.length ? 8000 : 3000);
+  load(true);
 };
 
 // 大きく見る：左右にスワイプで前後、タップで操作を出す・隠す
