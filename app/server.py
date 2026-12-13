@@ -114,6 +114,7 @@ def priv_status():
 def compact():
     """画面に渡す一覧（数万件でも軽いように、決まった順の並びで）"""
     ms = visible(lib.all())
+    pfs = priv_conf()['folders']
     folders = sorted({m['folder'] for m in ms})
     fi = {f: i for i, f in enumerate(folders)}
     places, pi = [''], {'': 0}
@@ -127,9 +128,10 @@ def compact():
         rows.append([m['id'], 1 if m['kind'] == 'video' else 0, round(taken(m)), w, h,
                      round(m['duration'] or 0, 1), m['rating'] or 0, m['fav'] or 0, fi[m['folder']], m['name'], m['ext'], m['size'] or 0,
                      m['labels'] or 0, int(m['mtime'] or 0), m['camera'] or '', 1 if m['lat'] is not None else 0,
-                     int(m['rotate'] or 0) % 360, pi[pl], 1 if m['taken_user'] else 0, 1 if m['hidden'] else 0])
+                     int(m['rotate'] or 0) % 360, pi[pl], 1 if m['taken_user'] else 0, 1 if m['hidden'] else 0,
+                     1 if pfs and _under(m['folder'], pfs) else 0])
     return {'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'rating', 'fav', 'fi', 'name', 'ext', 'size', 'labels', 'mtime', 'camera', 'gps',
-                       'rot', 'pl', 'fixed', 'hid'],
+                       'rot', 'pl', 'fixed', 'hid', 'pv'],
             'folders': folders, 'places': places, 'rows': rows, 'ver': lib.version, 'roots': lib.folders(), 'albums': lib.albums(),
             'priv': priv_status()}
 

@@ -236,7 +236,12 @@ button.tiny { padding: 1px 6px; font-size: 12px; }
 .selbar b { white-space: nowrap; }
 @media (max-width: 1400px) { .selbar [data-sa="rotate"], .selbar [data-sa="date"] { display: none; } }
 @media (max-width: 1150px) { .selbar [data-sa="all"] { display: none; } }
-.priv-badge { white-space: nowrap; font-size: 12px; padding: 4px 10px; border-radius: 14px; background: #4a2d14; color: #ffc58a; border: 1px solid #7a4a1f; }
-.priv-badge:hover { background: #5c3818; }
+.priv-badge { display: inline-flex; white-space: nowrap; border-radius: 14px; background: #4a2d14; border: 1px solid #7a4a1f; overflow: hidden; }
+.priv-badge[hidden] { display: none; }
+.priv-badge button { font-size: 12px; padding: 4px 10px; color: #ffc58a; background: none; border-radius: 0; }
+.priv-badge button:hover { background: #5c3818; }
+.priv-badge #privX { padding: 4px 9px; border-left: 1px solid #7a4a1f; }
+.priv-badge.only { background: #7a3d0c; border-color: #c06a20; }
+.priv-badge.only #privOnly { color: #fff; font-weight: 700; }
 #privBox p { margin: 6px 0; }
 #askText { white-space: pre-wrap; }

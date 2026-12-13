@@ -56,20 +56,24 @@ function fromRows(r) {
   S.all = r.rows.map(a => ({
     id: a[ix.id], video: !!a[ix.video], taken: a[ix.taken], w: a[ix.w], h: a[ix.h], dur: a[ix.dur], rating: a[ix.rating], fav: !!a[ix.fav],
     folder: r.folders[a[ix.fi]], name: a[ix.name], ext: a[ix.ext], size: a[ix.size], labels: a[ix.labels] || [], mtime: a[ix.mtime],
-    camera: a[ix.camera], gps: !!a[ix.gps], rot: a[ix.rot] || 0, place: r.places[a[ix.pl]] || '', fixed: !!a[ix.fixed], hidden: !!a[ix.hid],
+    camera: a[ix.camera], gps: !!a[ix.gps], rot: a[ix.rot] || 0, place: r.places[a[ix.pl]] || '', fixed: !!a[ix.fixed], hidden: !!a[ix.hid], priv: !!a[ix.pv],
   }));
   S.albums = r.albums || [];
   S.byId = new Map(S.all.map(m => [m.id, m]));   // 非表示のものも入れておく（非表示中の画面・戻すときに使う）
+  S.priv = r.priv || { shown: false, count: 0, pin: false, folders: [] };
+  if (!S.priv.shown) S.privOnly = false;
   splitHidden();
   S.ver = r.ver;
-  S.priv = r.priv || { shown: false, count: 0, pin: false, folders: [] };
 }
 // 非表示にしたものは S.all（ふつうの画面・探す・思い出・場所など）から外して、S.hid へ
+// 「隠したフォルダだけ」のときは、隠すフォルダの中のものだけにする（どの画面も）
 function splitHidden() {
-  const all = [...S.byId.values()];
+  let all = [...S.byId.values()];
+  if (S.privOnly) all = all.filter(m => m.priv);
   S.all = all.filter(m => !m.hidden); S.hid = all.filter(m => m.hidden);
+  S.vis = new Set(S.all.map(m => m.id));
 }
-const shownIds = ids => ids.filter(id => { const m = S.byId.get(id); return m && !m.hidden; });
+const shownIds = ids => ids.filter(id => S.vis.has(id));
 async function loadMedia() {
   try { fromRows(await api('/api/media')); } catch (e) { toast(e.message, true); return; }
   for (const id of [...S.sel]) if (!S.byId.has(id)) S.sel.delete(id);
@@ -178,6 +182,17 @@ function navigate(view, arg = null) {
 function drawPrivBadge() {
   const b = $('#privBadge');
   b.hidden = !(S.priv?.shown && S.priv.count);
+  b.classList.toggle('only', !!S.privOnly);
+  $('#privOnly').textContent = S.privOnly ? '隠したフォルダだけ表示中' : '隠したフォルダを表示中';
+  $('#privOnly').title = S.privOnly ? '押すと全部を出す（Ctrl+Shift+J）' : '押すと隠したフォルダの中だけにする（Ctrl+Shift+J）';
+}
+function setPrivOnly(on) {
+  if (on && !S.priv.shown) return;
+  const v = S.view;
+  S.privOnly = on; S.sel.clear(); splitHidden();
+  if (v === 'folder' && !S.all.some(x => x.folder.toLowerCase().startsWith(S.arg.toLowerCase()))) navigate('folders');
+  else { $('#content').scrollTop = 0; render(true); }
+  toast(on ? '隠したフォルダの中だけを出しています（Ctrl+Shift+J で全部に戻す）' : '全部を出しています');
 }
 function renderNav() {
   drawPrivBadge();
@@ -844,6 +859,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'Delete' && S.sel.size) trashIds(selIds());
   else if (e.key === 'f' && e.ctrlKey) { e.preventDefault(); $('#search').focus(); }
   else if (e.key.toLowerCase() === 'b' && e.ctrlKey) { e.preventDefault(); toggleSide(); }
+  else if (e.key.toLowerCase() === 'j' && e.ctrlKey && e.shiftKey) { e.preventDefault(); if (S.priv.shown) setPrivOnly(!S.privOnly); else privShow().then(() => { if (S.priv.shown) setPrivOnly(true); }); }
   else if (e.key.toLowerCase() === 'h' && e.ctrlKey && e.shiftKey) { e.preventDefault(); S.priv.shown ? privHide() : privShow(); }
   else if (e.key.toLowerCase() === 'h' && !e.ctrlKey && S.sel.size && G.spacer) setHidden(selIds(), S.view !== 'hidden');
   else if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !$('#btnMode').hidden) setMode(S.mode === 'list' ? 'grid' : 'list');
@@ -1046,7 +1062,7 @@ function drawPriv() {
   const list = p.folders.map(f => `<div><span>${esc(f)}</span><button class="ghost" data-prm="${esc(f)}">外す</button></div>`).join('');
   box.innerHTML = `<p>${p.count ? `${p.count}個のフォルダを隠す設定です。いまは<b>${p.shown ? '見せています' : '隠しています'}</b>。` : 'まだありません。フォルダの一覧で右クリック →「このフォルダを隠す」か、下のボタンから足せます。'}</p>
     ${p.count && (p.shown || !p.pin) ? `<div class="folder-list">${list}</div>` : ''}
-    <div class="row">${p.count ? (p.shown ? '<button data-pa="hide" class="primary">また隠す</button>' : '<button data-pa="show">いまだけ見せる</button>') : ''}
+    <div class="row">${p.count ? (p.shown ? '<button data-pa="hide" class="primary">また隠す</button>' : '<button data-pa="show">いまだけ見せる</button>') + `<button data-pa="only">${S.privOnly ? '全部を出す' : '隠したフォルダだけ見る'}</button>` : ''}
       <button data-pa="add" class="ghost">＋ 隠すフォルダを足す</button><span class="sp"></span>
       ${!p.pin || p.shown ? `<button data-pa="pin" class="ghost">${p.pin ? '暗証番号を変える・消す' : '暗証番号を付ける'}</button>` : '<span class="muted">暗証番号あり</span>'}</div>`;
 }
@@ -1055,6 +1071,7 @@ $('#privBox').addEventListener('click', async e => {
   if (r) { if (await ask(`「${r.dataset.prm}」を隠すのをやめますか？（ふつうに出るようになります）`, 'やめる')) privAct({ action: 'remove', path: r.dataset.prm }); return; }
   const a = e.target.closest('[data-pa]')?.dataset.pa;
   if (a === 'show') privShow();
+  else if (a === 'only') { if (!S.priv.shown) { await privShow(); if (!S.priv.shown) return; } closeSettings(); setPrivOnly(!S.privOnly); }
   else if (a === 'hide') privHide();
   else if (a === 'add') {
     if (S.canPick) privAct({ action: 'add', path: '' });
@@ -1066,7 +1083,8 @@ $('#privBox').addEventListener('click', async e => {
     if (await privAct({ action: 'pin', pin: v })) toast(v ? '暗証番号を決めました' : '暗証番号を消しました');
   }
 });
-$('#privBadge').onclick = () => privHide();
+$('#privOnly').onclick = () => setPrivOnly(!S.privOnly);
+$('#privX').onclick = () => privHide();
 $('#viewActions').addEventListener('click', async e => {
   const a = e.target.closest('[data-aa]')?.dataset.aa;
   const al = albumOf(S.arg);
@@ -1195,7 +1213,7 @@ function renderSimilar(c) {
       $('#simStart').onclick = () => api('/api/similar/start', {}).then(() => renderSimilar(c));
       return;
     }
-    const groups = st.groups.map(g => g.map(x => ({ m: S.byId.get(x.id), sharp: x.sharp })).filter(x => x.m && !x.m.hidden)).filter(g => g.length > 1);
+    const groups = st.groups.map(g => g.map(x => ({ m: S.byId.get(x.id), sharp: x.sharp })).filter(x => x.m && S.vis.has(x.m.id))).filter(g => g.length > 1);
     const n = groups.reduce((a, g) => a + g.length - 1, 0), bytes = groups.reduce((a, g) => a + g.slice(1).reduce((s, x) => s + x.m.size, 0), 0);
     $('#viewSub').textContent = groups.length ? `${groups.length}組 · 残す 1 枚のほかは ${n}件（${fmtSize(bytes)}）` : '';
     if (!groups.length) {
