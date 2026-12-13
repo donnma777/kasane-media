@@ -129,7 +129,7 @@ async function load(keep) {
   S.all = r.rows.map(a => ({ id: a[ix.id], video: !!a[ix.video], taken: a[ix.taken], w: a[ix.w], h: a[ix.h], dur: a[ix.dur], fav: !!a[ix.fav], mtime: a[ix.mtime], rot: a[ix.rot], play: !!a[ix.play], dir: dirs[a[ix.dir]] || '', sec: !!a[ix.sec] }));
   S.all.sort((a, b) => b.taken - a.taken);
   S.byId = new Map(S.all.map(m => [m.id, m]));
-  S.albums = r.albums; S.download = r.download; S.upload = !!r.upload; S.privok = !!r.privok; S.unlocked = !!r.unlocked;
+  S.albums = r.albums; S.download = r.download; S.upload = !!r.upload; S.privok = !!r.privok; S.pin = !!r.pin; S.unlocked = !!r.unlocked;
   if (U && !S.unlocked) { U = ''; sessionStorage.removeItem('kasane.u'); }   // 時間が過ぎた・PC で閉じた
   $('#btnLock').hidden = !S.privok; $('#btnLock').textContent = S.unlocked ? '🔓' : '🔒'; $('#btnLock').classList.toggle('open', S.unlocked);
   $('#btnLock').title = S.unlocked ? '隠したものを閉じる' : '隠したものを開く';
@@ -250,18 +250,23 @@ new MutationObserver(() => { if (S.sel) selPaint(); }).observe($('#main'), { chi
 // 隠したもの：暗証番号で開く。閉じる・ほかのアプリに切り替える・10 分さわらないとまた隠れる
 $('#btnLock').onclick = () => {
   if (S.unlocked) { lock(); return; }
+  if (!S.pin) { unlock(''); return; }   // 暗証番号を決めていなければすぐ開く
   $('#pinErr').textContent = ''; $('#pinIn').value = ''; $('#pinDlg').hidden = false; $('#pinIn').focus();
 };
 $('#pinNo').onclick = () => { $('#pinDlg').hidden = true; };
-$('#pinForm').onsubmit = async e => {
-  e.preventDefault();
-  const res = await fetch('/m/unlock', { method: 'POST', headers: { 'X-Kasane-Key': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: $('#pinIn').value }) }).catch(() => null);
+$('#pinForm').onsubmit = e => { e.preventDefault(); unlock($('#pinIn').value); };
+async function unlock(pin) {
+  const res = await fetch('/m/unlock', { method: 'POST', headers: { 'X-Kasane-Key': KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ pin }) }).catch(() => null);
   const r = res ? await res.json().catch(() => ({})) : { error: 'つながりませんでした' };
-  if (!res?.ok) { $('#pinErr').textContent = r.error || 'うまくいきませんでした'; $('#pinIn').select(); return; }
+  if (!res?.ok) {
+    $('#pinDlg').hidden = false; $('#pinErr').textContent = r.error || 'うまくいきませんでした'; $('#pinIn').select();   // PC で暗証番号を決めたばかりのときなど
+    return;
+  }
   U = r.u; sessionStorage.setItem('kasane.u', U);
   $('#pinDlg').hidden = true; $('#pinIn').value = '';
-  await load(true);
-};
+  S.tab = 'sec'; S.album = null; S.dir = '';   // 開いたら隠したものだけの画面へ
+  await load();
+}
 function lock(quiet) {
   if (!U) return;
   fetch('/m/lock', { method: 'POST', keepalive: true, headers: { 'X-Kasane-Key': KEY, 'X-Kasane-Unlock': U } }).catch(() => {});
