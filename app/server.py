@@ -1102,7 +1102,7 @@ class LanView:
         self.lock = threading.Lock()
 
     def conf(self):
-        return {'on': False, 'host': '', 'port': LAN_PORT, 'token': '', 'scope': 'all', 'albums': [], 'download': False, 'upload': False, 'priv': False,
+        return {'on': False, 'host': '', 'port': LAN_PORT, 'token': '', 'scope': 'all', 'albums': [], 'download': False, 'upload': False, 'priv': False, 'places': False,
                 **(lib.get_setting('lan_view') or {})}
 
     @staticmethod
@@ -1128,7 +1128,7 @@ class LanView:
     def status(self):
         c = self.conf()
         url = f"http://{c['host']}:{c['port']}/m?k={c['token']}" if c['host'] and c['token'] else ''
-        return {**{k: c[k] for k in ('on', 'host', 'port', 'scope', 'albums', 'download', 'upload', 'priv')}, 'url': url,
+        return {**{k: c[k] for k in ('on', 'host', 'port', 'scope', 'albums', 'download', 'upload', 'priv', 'places')}, 'url': url,
                 'running': self.server is not None, 'error': self.error, 'addresses': self.addresses()}
 
     def start(self):
@@ -1177,6 +1177,8 @@ class LanView:
             c['upload'] = bool(body['upload'])
         if 'priv' in body:
             c['priv'] = bool(body['priv'])
+        if 'places' in body:   # 場所（市区町村の名前）もスマホに見せる。緯度・経度そのものは送らない
+            c['places'] = bool(body['places'])
             if not c['priv']:
                 MSESS.clear()
         if 'on' in body:
@@ -1370,6 +1372,9 @@ class MobileHandler(Handler):
         if path == '/m/api/media':
             roots = sorted(lib.folders(), key=len, reverse=True)
             dirs, dix = [], {}
+            labels, lix = [], {}
+            places, pix = [''], {'': 0}
+            show_pl = bool(LAN.conf().get('places'))
             rows = []
             for m in ms:
                 r = next((f for f in roots if _under(m['folder'], [f])), None)
@@ -1380,11 +1385,24 @@ class MobileHandler(Handler):
                     dix[rel] = len(dirs)
                     dirs.append(rel)
                 w, h = dims(m)
+                li = []
+                for x in m['labels'] or []:
+                    if x not in lix:
+                        lix[x] = len(labels)
+                        labels.append(x)
+                    li.append(lix[x])
+                pl = geo.label(m['lat'], m['lon']) if show_pl and m['lat'] is not None else ''
+                if pl not in pix:
+                    pix[pl] = len(places)
+                    places.append(pl)
                 rows.append([m['id'], 1 if m['kind'] == 'video' else 0, round(taken(m)), w, h, round(m['duration'] or 0, 1),
                              m['fav'] or 0, int(m['mtime'] or 0), int(m['rotate'] or 0) % 360,
-                             1 if ('.' + m['ext']) in media.PLAYABLE else 0, dix[rel], 1 if m['hidden'] or is_priv(m) else 0])
+                             1 if ('.' + m['ext']) in media.PLAYABLE else 0, dix[rel], 1 if m['hidden'] or is_priv(m) else 0,
+                             m['rating'] or 0, li, pix[pl], cap_of(m)[0], m['name']])
             c = LAN.conf()
-            return self._json({'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'fav', 'mtime', 'rot', 'play', 'dir', 'sec'], 'rows': rows, 'dirs': dirs,
+            return self._json({'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'fav', 'mtime', 'rot', 'play', 'dir', 'sec',
+                                          'rating', 'labels', 'pl', 'cap', 'name'], 'rows': rows, 'dirs': dirs,
+                               'labels': labels, 'places': places,
                                'upload': c['upload'], 'privok': bool(c['priv']), 'pin': bool(priv_conf()['pin']), 'unlocked': self.unlocked,
                                'albums': [{'id': a['id'], 'name': a['name'], 'cover': a['cover'], 'items': a['items']} for a in albums],
                                'download': LAN.conf()['download'], 'ver': lib.version})

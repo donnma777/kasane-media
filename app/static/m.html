@@ -18,8 +18,17 @@ button { font: inherit; color: inherit; background: var(--bg3); border: 0; borde
 header { position: sticky; top: 0; z-index: 5; background: #121318ee; backdrop-filter: blur(8px); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; }
 header img { width: 26px; height: 26px; }
 header .tt { font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tabs { display: flex; gap: 4px; order: 9; width: 100%; }
-.tabs button { flex: 1; white-space: nowrap; padding: 6px 4px; background: transparent; color: var(--muted); }
+.tabs { display: flex; gap: 4px; order: 9; width: 100%; overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs button { flex: 1 0 auto; white-space: nowrap; padding: 6px 10px; background: transparent; color: var(--muted); }
+#sbar { order: 10; width: 100%; display: flex; gap: 6px; }
+#sbar input, #sbar select { font: inherit; font-size: 16px; color: var(--text); background: var(--bg3); border: 0; border-radius: 8px; padding: 7px 10px; }
+#sbar input { flex: 1; min-width: 0; }
+#btnFind.act { background: var(--accent); color: #fff; }
+.hit { padding: 8px 12px 0; color: var(--muted); font-size: 13px; }
+.vtags { margin-top: 2px; display: flex; flex-wrap: wrap; gap: 4px; }
+.vtags span { background: #fff2; border-radius: 10px; padding: 0 8px; font-size: 12px; }
+.vstar { color: #f5c04a; }
 .tabs button.on { background: var(--bg3); color: var(--text); }
 #back { padding: 4px 12px; font-size: 20px; background: transparent; }
 .mh { padding: 14px 12px 6px; font-weight: 700; }
@@ -86,8 +95,10 @@ body.only header { box-shadow: inset 0 -2px 0 #ff6b8a88; }
   <button id="back" hidden>‹</button>
   <img src="/static/icon.png" alt="" id="logo">
   <span class="tt" id="title">Kasane</span>
-  <div class="tabs" id="tabs"><button data-tab="photos" class="on">写真</button><button data-tab="albums" id="tabAlb">アルバム</button><button data-tab="dirs">フォルダ</button><button id="tabSec" class="only" hidden title="隠したものだけ出す・全部に戻す">🔒だけ</button></div>
-  <div id="tools"><button class="hb" id="btnLock" hidden title="隠したものを開く">🔒</button><button class="hb" id="btnUp" hidden title="スマホから送る">＋</button><button class="hb" id="btnSel" hidden>選ぶ</button></div>
+  <div class="tabs" id="tabs"><button data-tab="photos" class="on">写真</button><button data-tab="albums" id="tabAlb">アルバム</button><button data-tab="dirs">フォルダ</button><button data-tab="labels" id="tabLbl" hidden>ラベル</button><button data-tab="places" id="tabPl" hidden>場所</button><button data-tab="caps" id="tabCap" hidden>スクショ・録画</button><button id="tabSec" class="only" hidden title="隠したものだけ出す・全部に戻す">🔒だけ</button></div>
+  <div id="sbar" hidden><input id="q" type="search" placeholder="探す（名前・2024-05・ラベル・★4・動画）" autocomplete="off" enterkeyhint="search">
+    <select id="star" title="★で絞る"><option value="0">★ すべて</option><option value="1">★1 以上</option><option value="2">★2 以上</option><option value="3">★3 以上</option><option value="4">★4 以上</option><option value="5">★5</option></select></div>
+  <div id="tools"><button class="hb" id="btnFind" title="探す・★で絞る">🔍</button><button class="hb" id="btnLock" hidden title="隠したものを開く">🔒</button><button class="hb" id="btnUp" hidden title="スマホから送る">＋</button><button class="hb" id="btnSel" hidden>選ぶ</button></div>
 </header>
 <input type="file" id="upFile" accept="image/*,video/*" multiple hidden>
 <div id="selBar" hidden><span id="selN">0件</span><button id="selAll">全部</button><button class="go" id="selSave">保存（ZIP）</button><button id="selEnd">やめる</button></div>
@@ -112,7 +123,8 @@ const K0 = 'k=' + encodeURIComponent(KEY);
 // 隠したものを開いている間の合言葉（タブを閉じれば消える）
 let U = sessionStorage.getItem('kasane.u') || '';
 const K = { toString: () => K0 + (U ? '&u=' + encodeURIComponent(U) : '') };
-const S = { only: false, privok: false, unlocked: false, all: [], byId: new Map(), albums: [], tab: 'photos', album: null, dir: '', list: [], i: -1, download: false, upload: false, sel: null };
+const S = { only: false, privok: false, unlocked: false, all: [], byId: new Map(), albums: [], tab: 'photos', album: null, dir: '', list: [], i: -1, download: false, upload: false, sel: null,
+  label: null, place: null, q: '', star: 0 };
 const tu = m => `/m/thumb/${m.id}?${K}&v=${m.mtime}_${m.rot}`;
 const pu = m => `/m/preview/${m.id}?${K}&v=${m.mtime}_${m.rot}`;
 const fu = (m, dl) => `/m/file/${m.id}?${K}${dl ? '&dl=1' : ''}`;
@@ -129,7 +141,9 @@ async function load(keep) {
   } catch (e) { $('#main').innerHTML = `<p class="msg">開けませんでした：${esc(e.message)}<br>PC の Kasane が開いていて、同じ Wi-Fi につないでいるか確かめてください。</p>`; return; }
   const ix = Object.fromEntries(r.fields.map((f, i) => [f, i]));
   const dirs = r.dirs || [];
-  S.all = r.rows.map(a => ({ id: a[ix.id], video: !!a[ix.video], taken: a[ix.taken], w: a[ix.w], h: a[ix.h], dur: a[ix.dur], fav: !!a[ix.fav], mtime: a[ix.mtime], rot: a[ix.rot], play: !!a[ix.play], dir: dirs[a[ix.dir]] || '', sec: !!a[ix.sec] }));
+  const LB = r.labels || [], PL = r.places || [''];
+  S.all = r.rows.map(a => ({ id: a[ix.id], video: !!a[ix.video], taken: a[ix.taken], w: a[ix.w], h: a[ix.h], dur: a[ix.dur], fav: !!a[ix.fav], mtime: a[ix.mtime], rot: a[ix.rot], play: !!a[ix.play], dir: dirs[a[ix.dir]] || '', sec: !!a[ix.sec],
+    rating: a[ix.rating] || 0, labels: (a[ix.labels] || []).map(i => LB[i]), place: PL[a[ix.pl]] || '', cap: a[ix.cap] || 0, name: a[ix.name] || '' }));
   S.all.sort((a, b) => b.taken - a.taken);
   S.byId = new Map(S.all.map(m => [m.id, m]));
   S.albums = r.albums; S.download = r.download; S.upload = !!r.upload; S.privok = !!r.privok; S.pin = !!r.pin; S.unlocked = !!r.unlocked;
@@ -142,11 +156,47 @@ async function load(keep) {
   if (S.tab === 'albums' && !S.albums.length) S.tab = 'photos';
   if (S.album && !S.albums.some(a => a.id === S.album)) S.album = null;
   $('#btnUp').hidden = !S.upload; $('#btnSel').hidden = !S.download;
+  $('#tabLbl').hidden = !S.all.some(m => m.labels.length);
+  $('#tabPl').hidden = !S.all.some(m => m.place);
+  $('#tabCap').hidden = !S.all.some(m => m.cap);
+  if (S.tab === 'labels' && $('#tabLbl').hidden || S.tab === 'places' && $('#tabPl').hidden || S.tab === 'caps' && $('#tabCap').hidden) { S.tab = 'photos'; S.label = S.place = null; }
   show(keep);
 }
 
-// 出すもの：「🔒だけ」のときは隠したものだけ
-const pool = () => S.only ? S.all.filter(m => m.sec) : S.all;
+// 探す：空白で区切った言葉を全部満たすもの。★4・動画・写真・スクショ・録画・♥・2024-05・label:旅行、ほかは名前・ラベル・場所・日付から
+const norm = s => String(s).normalize('NFKC').toLowerCase();
+const pad = n => String(n).padStart(2, '0');
+function hay(m) {
+  if (m._h) return m._h;
+  const d = new Date(m.taken * 1000), y = d.getFullYear(), mo = d.getMonth() + 1, da = d.getDate();
+  return m._h = norm([m.name, ...m.labels, m.place, `${y}-${pad(mo)}-${pad(da)}`, `${y}/${mo}/${da}`, `${y}年${mo}月${da}日`].join('\n'));
+}
+function tests(q) {
+  return norm(q).split(/\s+/).filter(Boolean).map(w => {
+    let x;
+    if ((x = w.match(/^[★*☆](\d)$/)) || (x = w.match(/^(\d)[★*☆]$/))) return m => m.rating >= +x[1];
+    if (['動画', 'video'].includes(w)) return m => m.video;
+    if (['写真', 'photo'].includes(w)) return m => !m.video;
+    if (['スクショ', 'スクリーンショット'].includes(w)) return m => m.cap === 1;
+    if (['録画', 'クリップ'].includes(w)) return m => m.cap === 2;
+    if (['♥', '♡', 'お気に入り', 'fav'].includes(w)) return m => m.fav;
+    if ((x = w.match(/^(\d{4})(?:[-/.](\d{1,2})(?:[-/.](\d{1,2}))?)?$/))) {
+      const pre = x[1] + (x[2] ? '-' + pad(x[2]) : '') + (x[3] ? '-' + pad(x[3]) : '');
+      return m => { const d = new Date(m.taken * 1000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`.startsWith(pre); };
+    }
+    if (w.startsWith('label:') || w.startsWith('ラベル:')) { const v = w.slice(w.indexOf(':') + 1); return m => m.labels.some(l => norm(l).includes(v)); }
+    return m => hay(m).includes(w);
+  });
+}
+let T = { q: null, ts: [] };
+// 出すもの：「🔒だけ」のときは隠したものだけ。探す言葉・★でも絞る
+function keep(m) {
+  if (!m || S.only && !m.sec || m.rating < S.star) return false;
+  if (T.q !== S.q) T = { q: S.q, ts: tests(S.q) };
+  return T.ts.every(t => t(m));
+}
+const filtering = () => !!(S.q.trim() || S.star);
+const pool = () => S.all.filter(keep);
 // フォルダ：いまの場所のすぐ下のフォルダ（中の件数・表紙）と、ここにじかに入っているもの
 function folderView() {
   const p = S.dir, pre = p ? p + '/' : '';
@@ -192,9 +242,11 @@ function show(keep) {
   const main = $('#main'), y = scrollY;
   document.querySelectorAll('#tabs [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
   $('#tabSec').classList.toggle('on', S.only); document.body.classList.toggle('only', S.only);
-  const ok = S.only ? (m => m && m.sec) : Boolean;
-  const deep = !!S.album || S.tab === 'dirs' && !!S.dir;
+  const ok = keep;
+  const deep = !!S.album || S.tab === 'dirs' && !!S.dir || S.tab === 'labels' && S.label !== null || S.tab === 'places' && S.place !== null;
   $('#back').hidden = !deep; $('#logo').hidden = deep;
+  $('#btnFind').classList.toggle('act', filtering());
+  const hit = list => filtering() ? `<div class="hit">${list.length.toLocaleString()}件${S.star ? `（★${S.star}${S.star < 5 ? ' 以上' : ''}）` : ''}</div>` : '';
   if (S.album) {
     const a = S.albums.find(x => x.id === S.album);
     $('#title').textContent = a.name;
@@ -205,12 +257,33 @@ function show(keep) {
     main.innerHTML = folderView();
   } else if (S.tab === 'albums') {
     $('#title').textContent = 'アルバム';
-    const als = S.albums.map(a => ({ ...a, its: a.items.filter(id => ok(S.byId.get(id))) })).filter(a => !S.only || a.its.length);
+    const als = S.albums.map(a => ({ ...a, its: a.items.filter(id => ok(S.byId.get(id))) })).filter(a => !(S.only || filtering()) || a.its.length);
     main.innerHTML = als.length ? `<div class="albums">${als.map(a => { const cv = ok(S.byId.get(a.cover)) ? S.byId.get(a.cover) : S.byId.get(a.its[0]);
-      return `<div class="a" data-album="${a.id}"><div class="cv">${cv ? `<img loading="lazy" src="${tu(cv)}" alt="">` : ''}</div><b>${esc(a.name)}</b><small>${a.its.length}件</small></div>`; }).join('')}</div>` : '<p class="msg">隠したものが入ったアルバムはありません。</p>';
+      return `<div class="a" data-album="${a.id}"><div class="cv">${cv ? `<img loading="lazy" src="${tu(cv)}" alt="">` : ''}</div><b>${esc(a.name)}</b><small>${a.its.length}件</small></div>`; }).join('')}</div>` : `<p class="msg">${S.only ? '隠したものが入ったアルバムはありません。' : '見つかりませんでした。'}</p>`;
+  } else if (S.tab === 'labels' || S.tab === 'places') {
+    const isL = S.tab === 'labels', cur = isL ? S.label : S.place;
+    if (cur !== null) {
+      $('#title').textContent = cur;
+      const list = pool().filter(m => isL ? m.labels.includes(cur) : m.place === cur);
+      main.innerHTML = hit(list) + grid(list, true);
+    } else {
+      $('#title').textContent = isL ? 'ラベル' : '場所';
+      const by = new Map();
+      for (const m of pool()) for (const k of isL ? m.labels : m.place ? [m.place] : []) { const e = by.get(k) || { n: 0, cv: m }; e.n++; by.set(k, e); }
+      const ks = [...by].sort((a, b) => isL ? a[0].localeCompare(b[0], 'ja', { numeric: true }) : b[1].n - a[1].n);
+      S.list = [];
+      main.innerHTML = ks.length ? `<div class="dirs">${ks.map(([k, e]) =>
+        `<a class="d" data-key="${esc(k)}"><span class="cv"><img loading="lazy" src="${tu(e.cv)}" alt="" onerror="this.remove()"></span><div><b>${isL ? '🏷 ' : '📍 '}${esc(k)}</b><small>${e.n}件</small></div></a>`).join('')}</div>`
+        : `<p class="msg">${filtering() ? '見つかりませんでした。' : isL ? 'ラベルの付いたものはありません。' : '場所の分かるものはありません。'}</p>`;
+    }
+  } else if (S.tab === 'caps') {
+    $('#title').textContent = 'スクショ・録画';
+    const list = pool().filter(m => m.cap);
+    main.innerHTML = hit(list) + grid(list, true);
   } else {
     $('#title').textContent = S.only ? '隠したもの' : 'Kasane';
-    main.innerHTML = grid(pool(), true);
+    const list = pool();
+    main.innerHTML = hit(list) + (filtering() && !list.length ? '<p class="msg">見つかりませんでした。</p>' : grid(list, true));
   }
   io?.disconnect();
   io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) fill(e.target); }), { rootMargin: '800px 0px' });
@@ -219,16 +292,31 @@ function show(keep) {
   if (S.sel) selPaint();
 }
 $('#tabSec').onclick = () => { S.only = !S.only; S.album = null; S.dir = ''; show(); };
-$('#tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { S.tab = b.dataset.tab; S.album = null; S.dir = ''; show(); } };
+$('#tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { S.tab = b.dataset.tab; S.album = null; S.dir = ''; S.label = S.place = null; show(); } };
+// 探す・★：🔍 で欄を出す。閉じると絞り込みもやめる
+$('#btnFind').onclick = () => {
+  const open = $('#sbar').hidden;
+  $('#sbar').hidden = !open;
+  if (open) $('#q').focus();
+  else if (filtering()) { S.q = ''; S.star = 0; $('#q').value = ''; $('#star').value = '0'; show(); }
+};
+let qTimer;
+$('#q').oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(() => { S.q = $('#q').value; show(); }, 250); };
+$('#q').onkeydown = e => { if (e.key === 'Enter') { clearTimeout(qTimer); S.q = $('#q').value; show(); e.target.blur(); } };
+$('#star').onchange = e => { S.star = +e.target.value; show(); };
 $('#back').onclick = () => {
   if (S.album) S.album = null;
+  else if (S.tab === 'labels') S.label = null;
+  else if (S.tab === 'places') S.place = null;
   else if (S.tab === 'dirs') S.dir = S.dir.includes('/') ? S.dir.slice(0, S.dir.lastIndexOf('/')) : '';
   show();
 };
 $('#main').onclick = e => {
-  if (e.target.closest('#albSave')) { save(S.only ? 'ids=' + S.list.map(m => m.id).join(',') : `album=${S.album}`); return; }
+  if (e.target.closest('#albSave')) { save(S.only || filtering() ? 'ids=' + S.list.map(m => m.id).join(',') : `album=${S.album}`); return; }
   const d = e.target.closest('[data-dir]');
   if (d) { S.dir = d.dataset.dir; show(); return; }
+  const k = e.target.closest('[data-key]');
+  if (k) { if (S.tab === 'labels') S.label = k.dataset.key; else S.place = k.dataset.key; show(); return; }
   const a = e.target.closest('[data-album]');
   if (a) { S.album = +a.dataset.album; show(); return; }
   const c = e.target.closest('[data-i]');
@@ -334,7 +422,9 @@ function paint() {
   $('#vStage').innerHTML = `<div class="pane">${pane(m)}</div>`;
   const img = $('#vStage img[data-big]');
   if (img) { const big = new Image(); big.onload = () => { if (S.list[S.i] === m) img.src = big.src; }; big.src = img.dataset.big; }
-  $('#vInfo').innerHTML = `${fmt(m.taken)}<br>${S.i + 1} / ${S.list.length}`;
+  const tags = [...m.labels.map(l => `<span>🏷 ${esc(l)}</span>`), m.place ? `<span>📍 ${esc(m.place)}</span>` : ''].join('');
+  $('#vInfo').innerHTML = `${fmt(m.taken)}${m.rating ? ` <span class="vstar">${'★'.repeat(m.rating)}</span>` : ''}${m.fav ? ' <span style="color:var(--fav)">♥</span>' : ''}<br>`
+    + `<small>${esc(m.name)}　${S.i + 1} / ${S.list.length}</small>${tags ? `<div class="vtags">${tags}</div>` : ''}`;
   const canSave = m.video || S.download;
   $('#vSave').hidden = !canSave;
   if (canSave) $('#vSave').href = fu(m, true);

@@ -121,7 +121,7 @@
   </section>
   <section data-sec="phone" hidden>
     <h3>スマホで見る</h3>
-    <p class="muted">家の Wi-Fi につないだスマホ・タブレットから、QR コードで写真・動画を見られます（見るだけ。家族に渡すときは見せる範囲を選んでください）。位置の情報は送りません。</p>
+    <p class="muted">家の Wi-Fi につないだスマホ・タブレットから、QR コードで写真・動画を見られます（見るだけ。家族に渡すときは見せる範囲を選んでください）。緯度・経度は送りません（場所の名前は、下の設定でオンにしたときだけ）。</p>
     <label class="chk"><input type="checkbox" id="lanOn"> スマホで見られるようにする</label>
     <div id="lanBox" hidden>
       <div class="row"><span>この PC の住所</span><select id="lanHost"></select><span class="sp"></span></div>
@@ -132,6 +132,7 @@
       <div id="lanAlbums" class="lan-albums"></div>
       <label class="chk"><input type="checkbox" id="lanDl"> 元のファイルを保存できるようにする（オフのときは画面で見るだけ）</label>
       <label class="chk"><input type="checkbox" id="lanPriv"> スマホでも隠したもの（隠すフォルダ・非表示）を開けるようにする（🔒 で開く。暗証番号を決めていればそれを聞く。10 分さわらないか、ほかのアプリに切り替えるとまた隠れる）</label>
+      <label class="chk"><input type="checkbox" id="lanPlace"> 場所（市区町村の名前）も見せる（「場所」のタブ・写真の情報に出ます。緯度・経度そのものは送りません）</label>
       <label class="chk"><input type="checkbox" id="lanUp"> スマホから写真・動画を送れるようにする（取り込み先のフォルダに、撮った日ごとに入ります）</label>
       <div class="lan-qr"><canvas id="lanQr" width="180" height="180"></canvas><div><p id="lanUrl" class="mono"></p><p id="lanErr" class="err-text"></p>
         <button id="lanNew" class="ghost">QR コードを作り直す（前の QR は使えなくなる）</button></div></div>
