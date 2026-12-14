@@ -17,6 +17,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import dlna
 import dups
 import export
 import geo
@@ -1146,10 +1147,32 @@ class LanView:
         self.server = None
         self.error = ''
         self.lock = threading.Lock()
+        self.ssdp = None        # DLNA の「見つけてもらう」
+        self.dlna_error = ''
 
     def conf(self):
         return {'on': False, 'host': '', 'port': LAN_PORT, 'token': '', 'scope': 'all', 'albums': [], 'download': False, 'upload': False, 'priv': False, 'places': False, 'edit': False,
+                'dlna': False, 'dlna_uuid': '',
                 **(lib.get_setting('lan_view') or {})}
+
+    @staticmethod
+    def dlna_name():
+        return f'Kasane（{socket.gethostname()}）'
+
+    def sync_dlna(self):
+        """DLNA の「見つけてもらう」を、設定と窓口に合わせて始める・止める"""
+        c = self.conf()
+        want = bool(self.server and c.get('dlna') and c.get('dlna_uuid'))
+        cur = self.ssdp
+        if cur and (not want or (cur.host, cur.port) != (c['host'], int(c['port']))):
+            cur.stop()
+            self.ssdp = cur = None
+        if want and not cur:
+            sd = dlna.Ssdp(c['host'], int(c['port']), c['dlna_uuid'])
+            self.dlna_error = '' if sd.start() else sd.error
+            self.ssdp = sd if sd.alive else None
+        if not want:
+            self.dlna_error = ''
 
     @staticmethod
     def addresses():
@@ -1174,8 +1197,9 @@ class LanView:
     def status(self):
         c = self.conf()
         url = f"http://{c['host']}:{c['port']}/m?k={c['token']}" if c['host'] and c['token'] else ''
-        return {**{k: c[k] for k in ('on', 'host', 'port', 'scope', 'albums', 'download', 'upload', 'priv', 'places', 'edit')}, 'url': url,
-                'running': self.server is not None, 'error': self.error, 'addresses': self.addresses()}
+        return {**{k: c[k] for k in ('on', 'host', 'port', 'scope', 'albums', 'download', 'upload', 'priv', 'places', 'edit', 'dlna')}, 'url': url,
+                'running': self.server is not None, 'error': self.error, 'addresses': self.addresses(),
+                'dlna_name': self.dlna_name(), 'dlna_running': bool(self.ssdp), 'dlna_error': self.dlna_error}
 
     def start(self):
         with self.lock:
@@ -1193,8 +1217,12 @@ class LanView:
                 return
             self.error = ''
             threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.sync_dlna()
 
     def _stop(self):
+        if self.ssdp:
+            self.ssdp.stop()
+            self.ssdp = None
         if self.server:
             s, self.server = self.server, None
             threading.Thread(target=lambda: (s.shutdown(), s.server_close()), daemon=True).start()
@@ -1233,6 +1261,11 @@ class LanView:
             c['edit'] = bool(body['edit'])
         if 'places' in body:   # 場所（市区町村の名前）もスマホに見せる。緯度・経度そのものは送らない
             c['places'] = bool(body['places'])
+        if 'dlna' in body:   # テレビ・ゲーム機などからも見る（DLNA）。合言葉がないので、隠したものは出さない
+            c['dlna'] = bool(body['dlna'])
+            if c['dlna'] and not c['dlna_uuid']:
+                import uuid as uuid_mod
+                c['dlna_uuid'] = str(uuid_mod.uuid4())
         if 'on' in body:
             c['on'] = bool(body['on'])
         if c['on'] and not c['host']:
@@ -1244,6 +1277,7 @@ class LanView:
                 self._stop()
         elif (c['on'], c['host'], c['port']) != before or not self.server:
             self.start()
+        self.sync_dlna()
         return self.status()
 
     def shown(self, unlocked=False):
@@ -1281,6 +1315,9 @@ class MobileHandler(Handler):
     def _check(self, write):
         url = urlparse(self.path)
         c = LAN.conf()
+        self._dlna_media = self._dlna_server = False   # 同じつながりで続けて来るので、毎回もどす
+        if url.path.startswith('/dlna/'):
+            return   # DLNA：合言葉のしくみがない。オンのときだけ（中で確かめる）。隠したものは出さない・見るだけ
         if write and not (url.path == '/m/upload' and c['upload'] or url.path in ('/m/unlock', '/m/lock') and c['priv'] or url.path == '/m/edit' and c['edit']):
             raise ApiError(403, '見るだけです')   # 書き込めるのは「スマホから送る」の /m/upload・隠したものを開く・閉じる・★やラベルを変える（設定でオンのときだけ）
         if not write and url.path in ('/', '/m', '/static/icon.png', '/m.webmanifest'):
@@ -1292,7 +1329,94 @@ class MobileHandler(Handler):
         self.sid = str(self.headers.get('X-Kasane-Unlock') or (qs.get('u') or [''])[0])
         self.unlocked = m_unlocked(self.sid)
 
+    # ---------- DLNA（テレビ・ゲーム機など） ----------
+    def end_headers(self):
+        if getattr(self, '_dlna_media', False):
+            self.send_header('transferMode.dlna.org', 'Streaming' if self._dlna_media.startswith('DLNA.ORG_OP=01;DLNA.ORG_CI=0') else 'Interactive')
+            self.send_header('contentFeatures.dlna.org', self._dlna_media)
+        super().end_headers()
+
+    def version_string(self):   # DLNA の返事の Server: は UPnP の形で（Python の決まりの名前のかわりに）
+        return dlna.SERVER_HDR if getattr(self, '_dlna_server', False) else super().version_string()
+
+    def _dlna_conf(self):
+        c = LAN.conf()
+        if not c.get('dlna') or not c.get('dlna_uuid'):
+            raise ApiError(404, 'not found')
+        self._dlna_server = True
+        return c
+
+    @staticmethod
+    def _dlna_ix():
+        c = LAN.conf()
+        dlna.SOURCE = lambda: (*LAN.shown(False), lib.folders())   # 隠したもの（隠すフォルダ・非表示）は入らない
+        dlna.VIDEO_TYPES = VIDEO_TYPES
+        return dlna.index((lib.version, c['scope'], tuple(c['albums']), int(time.time() // 30)))   # ★・お気に入りの変化は 30 秒以内に
+
+    def dlna_get(self, path):
+        c = self._dlna_conf()
+        xml = 'text/xml; charset="utf-8"'
+        if path == '/dlna/desc.xml':
+            return self._send(200, dlna.description(c['dlna_uuid'], LAN.dlna_name(), f"http://{c['host']}:{c['port']}").encode('utf-8'), xml)
+        if path == '/dlna/cds.xml':
+            return self._send(200, dlna.CDS_XML.encode('utf-8'), xml)
+        if path == '/dlna/cm.xml':
+            return self._send(200, dlna.CM_XML.encode('utf-8'), xml)
+        if path == '/dlna/icon.png':
+            return self._file(os.path.join(STATIC, 'icon.png'), 'image/png', 'max-age=86400')
+        m = re.fullmatch(r'/dlna/([ptv])/(\d+)\.(\w+)', path)
+        if not m:
+            raise ApiError(404, 'not found')
+        mid = int(m.group(2))
+        d = lib.get(mid)
+        # 出すのは一覧に入れたものだけ。そのうえで、いま隠したもの・非表示にしたものでないかを確かめ直す
+        if not d or mid not in self._dlna_ix()['items'] or d['hidden'] or is_priv(d):
+            raise ApiError(404, 'not found')
+        if m.group(1) == 'v':
+            if d['kind'] != 'video':
+                raise ApiError(404, 'not found')
+            self._dlna_media = dlna.FLAGS
+            return self._file(d['path'], VIDEO_TYPES.get(d['ext'], 'application/octet-stream'), 'no-store')
+        if m.group(1) == 'p' and d['kind'] == 'video':
+            raise ApiError(404, 'not found')
+        p = thumbs.get(THUMBS, d, 't' if m.group(1) == 't' else 'p')   # 作り直した JPEG（位置の情報なし・回した向き）
+        if not p:
+            raise ApiError(404, 'not found')
+        self._dlna_media = dlna.TN if m.group(1) == 't' else dlna.IMG_FLAGS
+        return self._file(p, 'image/jpeg', 'max-age=3600')
+
+    def dlna_post(self, path):
+        c = self._dlna_conf()
+        m = re.fullmatch(r'/dlna/(cds|cm)/control', path)
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > 256 * 1024:
+            raise ApiError(413, 'too large')
+        body = self.rfile.read(n)   # 読み残すと、つなぎっぱなしの次の頼みが壊れる
+        if not m:
+            raise ApiError(404, 'not found')
+        xml = 'text/xml; charset="utf-8"'
+        try:
+            out = dlna.soap(self._dlna_ix(), m.group(1), self.headers.get('SOAPACTION') or self.headers.get('SOAPAction'), body,
+                            f"http://{c['host']}:{c['port']}")
+        except dlna.SoapError as e:
+            return self._send(500, dlna.fault(e.code, str(e)), xml)
+        return self._send(200, out, xml)
+
+    def do_SUBSCRIBE(self):
+        # 変化のお知らせ（イベント）は送らないが、断ると止まる機器があるので受けたことにする
+        try:
+            self._dlna_conf()
+        except ApiError:
+            return self._send(404)
+        import uuid as uuid_mod
+        self._send(200, b'', 'text/plain', {'SID': self.headers.get('SID') or f'uuid:{uuid_mod.uuid4()}', 'TIMEOUT': 'Second-1800'})
+
+    def do_UNSUBSCRIBE(self):
+        self._send(200, b'', 'text/plain')
+
     def route_post(self, path, q):
+        if path.startswith('/dlna/'):
+            return self.dlna_post(path)
         if path in ('/m/unlock', '/m/lock', '/m/edit'):
             b = self._body()   # 読み残すと、つなぎっぱなしの次の頼みが壊れる
         if path == '/m/unlock':
@@ -1411,6 +1535,8 @@ class MobileHandler(Handler):
                 z.write(m['path'], a)
 
     def route_get(self, path, q):
+        if path.startswith('/dlna/'):
+            return self.dlna_get(path)
         if path in ('/', '/m'):
             return self._file(os.path.join(STATIC, 'm.html'), 'text/html; charset=utf-8', 'no-cache')
         if path == '/static/icon.png':

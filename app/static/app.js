@@ -1880,6 +1880,11 @@ function drawLan(st) {
   $('#lanDl').checked = st.download;
   $('#lanUp').checked = st.upload;
   $('#lanPlace').checked = !!st.places;
+  $('#lanDlna').checked = !!st.dlna;
+  $('#lanDlnaNote').className = 'muted small' + (st.dlna && st.dlna_error ? ' err-text' : '');
+  $('#lanDlnaNote').textContent = !st.dlna
+    ? 'テレビやゲーム機、VLC などのメディアプレーヤーから、撮った日・アルバム・フォルダごとに選んで見られます。'
+    : st.dlna_error || `テレビなどのメディアプレーヤーで「${st.dlna_name}」を選んでください。見せる範囲は上と同じで、隠したもの・非表示にしたものは出しません（暗証番号を聞くしくみがないため）。写真は位置の情報を外して渡します。合言葉もないので、オンのあいだは家のネットの機器ならどれでも見られます。`;
   $('#lanEdit').checked = !!st.edit;
   $('#lanPriv').checked = st.priv;
   $('#lanUrl').textContent = st.running ? st.url : '';
@@ -1897,6 +1902,7 @@ $('#lanAlbums').onchange = () => setLan({ albums: $$('[data-lan-album]:checked')
 $('#lanDl').onchange = e => setLan({ download: e.target.checked });
 $('#lanUp').onchange = e => setLan({ upload: e.target.checked });
 $('#lanPlace').onchange = e => setLan({ places: e.target.checked });
+$('#lanDlna').onchange = e => setLan({ dlna: e.target.checked });
 $('#lanEdit').onchange = e => setLan({ edit: e.target.checked });
 $('#lanPriv').onchange = async e => {
   const on = e.target.checked;
