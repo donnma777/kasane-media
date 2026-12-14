@@ -1716,6 +1716,7 @@ function drawLan(st) {
   $('#lanDl').checked = st.download;
   $('#lanUp').checked = st.upload;
   $('#lanPlace').checked = !!st.places;
+  $('#lanEdit').checked = !!st.edit;
   $('#lanPriv').checked = st.priv;
   $('#lanUrl').textContent = st.running ? st.url : '';
   $('#lanErr').textContent = st.error || '';
@@ -1732,6 +1733,7 @@ $('#lanAlbums').onchange = () => setLan({ albums: $$('[data-lan-album]:checked')
 $('#lanDl').onchange = e => setLan({ download: e.target.checked });
 $('#lanUp').onchange = e => setLan({ upload: e.target.checked });
 $('#lanPlace').onchange = e => setLan({ places: e.target.checked });
+$('#lanEdit').onchange = e => setLan({ edit: e.target.checked });
 $('#lanPriv').onchange = e => setLan({ priv: e.target.checked });
 $('#lanNew').onclick = async () => { if (await ask('QR コードを作り直しますか？（前の QR コードで開いていたスマホは見られなくなります）', '作り直す')) setLan({ new_token: true }); };
 

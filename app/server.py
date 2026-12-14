@@ -1102,7 +1102,7 @@ class LanView:
         self.lock = threading.Lock()
 
     def conf(self):
-        return {'on': False, 'host': '', 'port': LAN_PORT, 'token': '', 'scope': 'all', 'albums': [], 'download': False, 'upload': False, 'priv': False, 'places': False,
+        return {'on': False, 'host': '', 'port': LAN_PORT, 'token': '', 'scope': 'all', 'albums': [], 'download': False, 'upload': False, 'priv': False, 'places': False, 'edit': False,
                 **(lib.get_setting('lan_view') or {})}
 
     @staticmethod
@@ -1128,7 +1128,7 @@ class LanView:
     def status(self):
         c = self.conf()
         url = f"http://{c['host']}:{c['port']}/m?k={c['token']}" if c['host'] and c['token'] else ''
-        return {**{k: c[k] for k in ('on', 'host', 'port', 'scope', 'albums', 'download', 'upload', 'priv', 'places')}, 'url': url,
+        return {**{k: c[k] for k in ('on', 'host', 'port', 'scope', 'albums', 'download', 'upload', 'priv', 'places', 'edit')}, 'url': url,
                 'running': self.server is not None, 'error': self.error, 'addresses': self.addresses()}
 
     def start(self):
@@ -1177,6 +1177,8 @@ class LanView:
             c['upload'] = bool(body['upload'])
         if 'priv' in body:
             c['priv'] = bool(body['priv'])
+        if 'edit' in body:   # スマホから ★・お気に入り・ラベルを変えられる
+            c['edit'] = bool(body['edit'])
         if 'places' in body:   # 場所（市区町村の名前）もスマホに見せる。緯度・経度そのものは送らない
             c['places'] = bool(body['places'])
             if not c['priv']:
@@ -1229,8 +1231,8 @@ class MobileHandler(Handler):
     def _check(self, write):
         url = urlparse(self.path)
         c = LAN.conf()
-        if write and not (url.path == '/m/upload' and c['upload'] or url.path in ('/m/unlock', '/m/lock') and c['priv']):
-            raise ApiError(403, '見るだけです')   # 書き込めるのは「スマホから送る」の /m/upload と、隠したものを開く・閉じるだけ
+        if write and not (url.path == '/m/upload' and c['upload'] or url.path in ('/m/unlock', '/m/lock') and c['priv'] or url.path == '/m/edit' and c['edit']):
+            raise ApiError(403, '見るだけです')   # 書き込めるのは「スマホから送る」の /m/upload・隠したものを開く・閉じる・★やラベルを変える（設定でオンのときだけ）
         if not write and url.path in ('/', '/m', '/static/icon.png', '/m.webmanifest'):
             return
         qs = parse_qs(url.query)
@@ -1241,7 +1243,7 @@ class MobileHandler(Handler):
         self.unlocked = m_unlocked(self.sid)
 
     def route_post(self, path, q):
-        if path in ('/m/unlock', '/m/lock'):
+        if path in ('/m/unlock', '/m/lock', '/m/edit'):
             b = self._body()   # 読み残すと、つなぎっぱなしの次の頼みが壊れる
         if path == '/m/unlock':
             pc = priv_conf()
@@ -1260,6 +1262,21 @@ class MobileHandler(Handler):
         if path == '/m/lock':
             MSESS.pop(self.sid, None)
             return self._json({'ok': True})
+        if path == '/m/edit':
+            # ★・お気に入り・ラベル。スマホに見せているものだけ（隠したものは開いているときだけ）
+            shown = {m['id'] for m in LAN.shown(self.unlocked)[0]}
+            ids = [int(i) for i in b.get('ids') or [] if str(i).isdigit() and int(i) in shown][:5000]
+            if not ids:
+                raise ApiError(404, '変えられるものがありません')
+            if 'rating' in b:
+                lib.set_user(ids, {'rating': max(0, min(5, int(b.get('rating') or 0)))})
+            if 'fav' in b:
+                lib.set_user(ids, {'fav': 1 if b.get('fav') else 0})
+            clean = lambda xs: [str(x).strip()[:40] for x in xs or [] if str(x).strip()][:20]   # noqa: E731
+            if b.get('add') or b.get('remove'):
+                lib.edit_labels(ids, add=clean(b.get('add')), remove=[str(x) for x in b.get('remove') or []][:20])
+            lib.bump()
+            return self._json({'ok': True, 'count': len(ids)})
         if path != '/m/upload':
             raise ApiError(403, '見るだけです')
         from urllib.parse import unquote
@@ -1403,7 +1420,7 @@ class MobileHandler(Handler):
             return self._json({'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'fav', 'mtime', 'rot', 'play', 'dir', 'sec',
                                           'rating', 'labels', 'pl', 'cap', 'name'], 'rows': rows, 'dirs': dirs,
                                'labels': labels, 'places': places,
-                               'upload': c['upload'], 'privok': bool(c['priv']), 'pin': bool(priv_conf()['pin']), 'unlocked': self.unlocked,
+                               'upload': c['upload'], 'edit': bool(c.get('edit')), 'privok': bool(c['priv']), 'pin': bool(priv_conf()['pin']), 'unlocked': self.unlocked,
                                'albums': [{'id': a['id'], 'name': a['name'], 'cover': a['cover'], 'items': a['items']} for a in albums],
                                'download': LAN.conf()['download'], 'ver': lib.version})
         m = re.fullmatch(r'/m/(thumb|preview|file)/(\d+)', path)

@@ -97,6 +97,23 @@ body.selecting main { padding-bottom: 70px; }
 #nav button.only { border: 1px solid #ff6b8a66; margin-top: 6px; }
 #nav button.only.on { background: #ff6b8a44; }
 body.only header { box-shadow: inset 0 -2px 0 #ff6b8a88; }
+.vedit { display: flex; align-items: center; gap: 6px; }
+.vedit .st { background: transparent; padding: 4px 3px; font-size: 24px; color: #fff6; line-height: 1; }
+.vedit .st.on { color: #f5c04a; }
+.vedit .fv { font-size: 22px; padding: 4px 10px; }
+.vedit .fv.on { color: var(--fav); }
+.vbar.bot { flex-wrap: wrap; }
+#sheet { position: fixed; inset: 0; z-index: 45; background: #000a; display: flex; align-items: flex-end; }
+#sheet .in { background: var(--bg2); width: 100%; border-radius: 16px 16px 0 0; padding: 16px 14px calc(16px + env(safe-area-inset-bottom)); max-height: 80vh; overflow-y: auto; }
+#sheet h4 { margin: 0 0 10px; }
+#sheet .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px; }
+#sheet .chips button { padding: 5px 12px; border-radius: 14px; font-size: 14px; }
+#sheet .chips button.cur { background: var(--accent); color: #fff; }
+#sheet .row { display: flex; gap: 8px; }
+#sheet input { flex: 1; min-width: 0; font: inherit; font-size: 16px; background: var(--bg3); color: var(--text); border: 0; border-radius: 8px; padding: 8px 10px; }
+#sheet .go { background: var(--accent); color: #fff; }
+#sheet small { color: var(--muted); }
+.toast { position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 50; background: var(--bg3); padding: 8px 16px; border-radius: 10px; box-shadow: 0 6px 20px #0008; font-size: 14px; }
 .allsave { display: flex; justify-content: flex-end; padding: 8px 12px 4px; }
 </style>
 </head>
@@ -110,7 +127,8 @@ body.only header { box-shadow: inset 0 -2px 0 #ff6b8a88; }
   <div id="tools"><button class="hb" id="btnFind" title="探す・★で絞る">🔍</button><button class="hb" id="btnLock" hidden title="隠したものを開く">🔒</button><button class="hb" id="btnUp" hidden title="スマホから送る">＋</button><button class="hb" id="btnSel" hidden>選ぶ</button></div>
 </header>
 <input type="file" id="upFile" accept="image/*,video/*" multiple hidden>
-<div id="selBar" hidden><span id="selN">0件</span><button id="selAll">全部</button><button class="go" id="selSave">保存（ZIP）</button><button id="selEnd">やめる</button></div>
+<div id="selBar" hidden><span id="selN">0件</span><button id="selAll">全部</button><button id="selStar" hidden>★</button><button id="selLbl" hidden>🏷</button><button class="go" id="selSave">保存（ZIP）</button><button id="selEnd">やめる</button></div>
+<div id="sheet" hidden><div class="in" id="sheetIn"></div></div>
 <div id="pinDlg" hidden><form id="pinForm"><b>隠したものを開く</b><small style="color:var(--muted)">PC の Kasane で決めた暗証番号</small><input type="password" id="pinIn" inputmode="numeric" autocomplete="off"><div class="err" id="pinErr"></div><div class="row"><button type="button" id="pinNo">やめる</button><button class="go">開く</button></div></form></div>
 <div id="up" hidden><div id="upMsg"></div><div class="bar"><i id="upBar"></i></div></div>
 <div id="scrim" hidden></div>
@@ -125,7 +143,7 @@ body.only header { box-shadow: inset 0 -2px 0 #ff6b8a88; }
 <div id="viewer" hidden>
   <div class="vbar top"><button id="vClose">✕</button><div class="info" id="vInfo"></div></div>
   <div id="vStage"></div>
-  <div class="vbar bot"><a id="vSave" download hidden><button>保存</button></a></div>
+  <div class="vbar bot"><div class="vedit" id="vEdit" hidden></div><a id="vSave" download hidden><button>保存</button></a></div>
 </div>
 <script>
 'use strict';
@@ -172,7 +190,9 @@ async function load(keep) {
   $('#tabAlb').hidden = !S.albums.length;
   if (S.tab === 'albums' && !S.albums.length) S.tab = 'photos';
   if (S.album && !S.albums.some(a => a.id === S.album)) S.album = null;
-  $('#btnUp').hidden = !S.upload; $('#btnSel').hidden = !S.download;
+  S.edit = !!r.edit;
+  $('#btnUp').hidden = !S.upload; $('#btnSel').hidden = !S.download && !S.edit;
+  $('#selSave').hidden = !S.download; $('#selStar').hidden = $('#selLbl').hidden = !S.edit;
   $('#tabLbl').hidden = !S.all.some(m => m.labels.length);
   $('#tabPl').hidden = !S.all.some(m => m.place);
   $('#tabCap').hidden = !S.all.some(m => m.cap);
@@ -466,6 +486,9 @@ function paint() {
   const tags = [...m.labels.map(l => `<span>🏷 ${esc(l)}</span>`), m.place ? `<span>📍 ${esc(m.place)}</span>` : ''].join('');
   $('#vInfo').innerHTML = `${fmt(m.taken)}${m.rating ? ` <span class="vstar">${'★'.repeat(m.rating)}</span>` : ''}${m.fav ? ' <span style="color:var(--fav)">♥</span>' : ''}<br>`
     + `<small>${esc(m.name)}　${S.i + 1} / ${S.list.length}</small>${tags ? `<div class="vtags">${tags}</div>` : ''}`;
+  $('#vEdit').hidden = !S.edit;
+  if (S.edit) $('#vEdit').innerHTML = [1, 2, 3, 4, 5].map(n => `<button class="st${m.rating >= n ? ' on' : ''}" data-star="${n}" aria-label="★${n}">★</button>`).join('')
+    + `<button class="fv${m.fav ? ' on' : ''}" data-fav aria-label="お気に入り">${m.fav ? '♥' : '♡'}</button><button data-lbl>🏷</button>`;
   const canSave = m.video || S.download;
   $('#vSave').hidden = !canSave;
   if (canSave) $('#vSave').href = fu(m, true);
@@ -495,6 +518,87 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'ArrowLeft' && S.i > 0) { S.i--; paint(); }
   else if (e.key === 'Escape') closeViewer();
 });
+// ---------- スマホから ★・お気に入り・ラベルを変える（PC の設定でオンのときだけ。PC の Kasane にそのまま入る） ----------
+function toast(s) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = s; document.body.append(d); setTimeout(() => d.remove(), 2200); }
+async function edit(ids, body) {
+  const h = { 'X-Kasane-Key': KEY, 'Content-Type': 'application/json' };
+  if (U) h['X-Kasane-Unlock'] = U;
+  const res = await fetch('/m/edit', { method: 'POST', headers: h, body: JSON.stringify({ ids, ...body }) }).catch(() => null);
+  const r = res ? await res.json().catch(() => ({})) : { error: 'つながりませんでした' };
+  if (!res?.ok) { toast(r.error || '変えられませんでした'); return false; }
+  for (const id of ids) {   // 手もとも同じに（読み直さない）
+    const m = S.byId.get(id); if (!m) continue;
+    if ('rating' in body) m.rating = body.rating;
+    if ('fav' in body) m.fav = !!body.fav;
+    if (body.add || body.remove) { m.labels = m.labels.filter(l => !(body.remove || []).includes(l)); for (const l of body.add || []) if (!m.labels.includes(l)) m.labels.push(l); }
+    delete m._h;
+  }
+  T = { q: null, ts: [] };
+  return true;
+}
+const refresh = () => { if (!$('#viewer').hidden) paint(); drawNav(); };
+$('#vEdit').onclick = async e => {
+  const m = S.list[S.i]; if (!m) return;
+  const st = e.target.closest('[data-star]');
+  if (st) { const n = +st.dataset.star; if (await edit([m.id], { rating: m.rating === n ? 0 : n })) refresh(); return; }
+  if (e.target.closest('[data-fav]')) { if (await edit([m.id], { fav: !m.fav })) refresh(); return; }
+  if (e.target.closest('[data-lbl]')) labelSheet([m.id]);
+};
+function allLabels() { const s = new Set(); for (const m of S.all) for (const l of m.labels) s.add(l); return [...s].sort((a, b) => a.localeCompare(b, 'ja', { numeric: true })); }
+function sheetClose() { $('#sheet').hidden = true; $('#sheetIn').innerHTML = ''; }
+$('#sheet').onclick = e => { if (e.target.id === 'sheet') sheetClose(); };
+// ラベル：付いているもの（押すと外す）・ほかのラベル（押すと付ける）・新しいラベル
+function labelSheet(ids) {
+  const draw = () => {
+    const ms = ids.map(id => S.byId.get(id)).filter(Boolean);
+    const on = allLabels().filter(l => ms.length && ms.every(m => m.labels.includes(l)));
+    const off = allLabels().filter(l => !on.includes(l));
+    $('#sheetIn').innerHTML = `<h4>ラベル${ids.length > 1 ? `（${ids.length}件）` : ''}</h4>
+      ${on.length ? `<small>付いている（押すと外す）</small><div class="chips">${on.map(l => `<button class="cur" data-rm="${esc(l)}">${esc(l)} ✕</button>`).join('')}</div>` : ''}
+      ${off.length ? `<small>付ける</small><div class="chips">${off.map(l => `<button data-add="${esc(l)}">＋ ${esc(l)}</button>`).join('')}</div>` : ''}
+      <form class="row" id="lblNew"><input id="lblIn" placeholder="新しいラベル" maxlength="40" enterkeyhint="done"><button class="go">付ける</button></form>
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="sheetDone">閉じる</button></div>`;
+    $('#lblNew').onsubmit = async e => { e.preventDefault(); const v = $('#lblIn').value.trim(); if (v && await edit(ids, { add: [v] })) { draw(); refresh(); show(true); } };
+    $('#sheetDone').onclick = () => { sheetClose(); show(true); };
+  };
+  $('#sheetIn').onclick = async e => {
+    const a = e.target.closest('[data-add]'), r = e.target.closest('[data-rm]');
+    if (a && await edit(ids, { add: [a.dataset.add] })) { draw(); refresh(); }
+    if (r && await edit(ids, { remove: [r.dataset.rm] })) { draw(); refresh(); }
+  };
+  draw(); $('#sheet').hidden = false;
+}
+function starSheet(ids) {
+  $('#sheetIn').innerHTML = `<h4>★（${ids.length}件）</h4><div class="chips">${[0, 1, 2, 3, 4, 5].map(n => `<button data-r="${n}">${n ? '★'.repeat(n) : 'なし'}</button>`).join('')}</div><div class="row" style="justify-content:flex-end"><button id="sheetDone">やめる</button></div>`;
+  $('#sheetIn').onclick = async e => {
+    const b = e.target.closest('[data-r]');
+    if (b && await edit(ids, { rating: +b.dataset.r })) { sheetClose(); toast(`${ids.length}件を${+b.dataset.r ? '★' + b.dataset.r : '★なし'}にしました`); show(true); drawNav(); }
+    if (e.target.id === 'sheetDone') sheetClose();
+  };
+  $('#sheet').hidden = false;
+}
+$('#selStar').onclick = () => { if (S.sel?.size) starSheet([...S.sel]); };
+$('#selLbl').onclick = () => { if (S.sel?.size) labelSheet([...S.sel]); };
+
+// ---------- 戻る（スマホの戻るボタン・ブラウザの戻る）：アプリの中で 1 つ戻る。いちばん上でだけページを離れる ----------
+function backStep() {
+  if (!$('#sheet').hidden) { sheetClose(); return true; }
+  if (!$('#pinDlg').hidden) { $('#pinDlg').hidden = true; return true; }
+  if (!$('#viewer').hidden) { closeViewer(); return true; }
+  if (document.body.classList.contains('nav')) { navClose(); return true; }
+  if (S.sel) { S.sel = null; selPaint(); return true; }
+  if (!$('#back').hidden) { $('#back').click(); return true; }
+  if (!$('#sbar').hidden) { $('#btnFind').click(); return true; }
+  if (S.tab !== 'photos') { S.tab = 'photos'; show(); return true; }
+  return false;
+}
+history.replaceState({ k: 'root' }, '');
+history.pushState({ k: 'guard' }, '');
+addEventListener('popstate', () => {
+  if (backStep()) history.pushState({ k: 'guard' }, '');   // まだ戻れる：また 1 つ積んでおく
+  else history.back();   // いちばん上：ページを離れる
+});
+
 load();
 </script>
 </body>
