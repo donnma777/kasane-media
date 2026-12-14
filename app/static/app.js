@@ -753,6 +753,7 @@ async function showItem() {
     const d = await api('/api/media/' + m.id).catch(() => ({ playable: true }));
     if (S.list[V.i] !== m) return;
     pipKeep();
+    if (d.playable) pipDrop();   // ほかの動画を開いたら、小窓の動画は止めて閉じる（2 つ同時に流さない）
     st.innerHTML = d.playable
       ? `<video src="/file/${m.id}" data-id="${m.id}" controls autoplay poster="${tu(m)}"></video>`
       : `<div class="noplay"><img src="${tu(m)}" alt=""><p>この形式（${esc(m.ext.toUpperCase())}）はこの画面では流せません。</p><button class="primary" data-va="open">ほかのアプリで開く</button></div>`;

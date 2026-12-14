@@ -513,6 +513,7 @@ function paint() {
   if (!m) { closeViewer(); return; }
   pipKeep();
   const held = m.video && $$('#pipHold video').find(v => +v.dataset.id === m.id);
+  if (m.video && m.play && !held) pipDrop();   // ほかの動画を開いたら、小窓の動画は止めて閉じる（2 つ同時に流さない）
   $('#vStage').innerHTML = `<div class="pane">${held ? '' : pane(m)}</div>`;
   if (held) $('#vStage .pane').append(held);
   $('#vPip').hidden = !pipOk($('#vStage video'));
