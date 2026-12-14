@@ -813,6 +813,7 @@ function closeViewer() {
 async function showItem() {
   const m = S.list[V.i];
   if (!m) { closeViewer(); return; }
+  V.slideT = Date.now();   // スライドショーの時間は、出したときから
   const st = $('#vStage');
   drawViewerBar();
   pipKeep();
@@ -919,11 +920,25 @@ $('#vStage').addEventListener('pointerdown', e => {
 window.addEventListener('resize', () => { if (!$('#viewer').hidden) fitImage(); });
 function next(d) {
   if (!$('#vCut').hidden) cutClose();
-  const ni = V.i + d;
+  let ni = V.i + d;
+  if (V.slide && SS.video === 'skip') while (S.list[ni]?.video) ni += d > 0 ? 1 : -1;   // スライドショーで動画を飛ばす
   if (ni < 0 || ni >= S.list.length) { if (V.slide) stopSlide(); return; }
   V.i = ni; showItem();
 }
-function startSlide() { V.slide = setInterval(() => { if (!S.list[V.i]?.video) next(1); }, 4000); drawViewerBar(); }
+// スライドショー：写真は決めた秒数、動画は最後まで・はじめの何秒か・飛ばす。動画の音は消すこともできる（設定の「便利機能」）
+const SS = { sec: +(localStorage.getItem('ks.ssSec') || 4), video: localStorage.getItem('ks.ssVideo') || 'full', mute: localStorage.getItem('ks.ssMute') === '1' };
+function slideTick() {
+  const m = S.list[V.i]; if (!m) return;
+  const el = Date.now() - (V.slideT || 0), playing = m.video && $('#vStage video');
+  if (!playing) { if (el >= SS.sec * 1000) next(1); }   // 写真（と、ここで流せない動画）
+  else if (/^\d+$/.test(SS.video) && el >= +SS.video * 1000) next(1);   // 動画は、はじめの何秒かだけ
+}
+function startSlide() {
+  V.slideT = Date.now();
+  V.slide = setInterval(slideTick, 250);
+  if (SS.video === 'skip' && S.list[V.i]?.video) next(1);
+  drawViewerBar(); vcBind();
+}
 // 動画の操作バー：いつも出しておく（シークバー・くり返し・速さ・音量・全画面）
 const VC = { loop: localStorage.getItem('ks.loop') === '1', rate: 1, vol: +(localStorage.getItem('ks.vol') ?? 1), muted: localStorage.getItem('ks.muted') === '1', seeking: false };
 const fmtS = t => { t = Math.max(0, Math.floor(t || 0)); const h = Math.floor(t / 3600), mi = Math.floor(t / 60) % 60, s = t % 60; return (h ? h + ':' + String(mi).padStart(2, '0') : mi) + ':' + String(s).padStart(2, '0'); };
@@ -935,7 +950,7 @@ function vcBind() {
   v.controls = false;
   v.loop = VC.loop && !V.slide;
   v.playbackRate = VC.rate;
-  v.volume = Math.min(1, Math.max(0, VC.vol)); v.muted = VC.muted;
+  v.volume = Math.min(1, Math.max(0, VC.vol)); v.muted = V.slide && SS.mute ? true : VC.muted;   // スライドショーの動画は音を消す（選んだとき）
   if (!v.dataset.vc) {
     v.dataset.vc = '1';
     ['timeupdate', 'play', 'pause', 'loadedmetadata', 'durationchange', 'volumechange', 'ratechange'].forEach(ev => v.addEventListener(ev, () => { if (v === vcVideo()) vcDraw(); }));
@@ -1029,7 +1044,7 @@ document.addEventListener('leavepictureinpicture', e => {
   if (!v.paused && i >= 0 && !document.hidden) { V.i = i; $('#viewer').hidden = false; showItem(); }
   else { v.pause(); v.remove(); }
 }, true);
-function stopSlide() { clearInterval(V.slide); V.slide = null; if (!$('#viewer').hidden) drawViewerBar(); }
+function stopSlide() { clearInterval(V.slide); V.slide = null; if (!$('#viewer').hidden) { drawViewerBar(); vcBind(); } }   // 動画の音も元に
 async function drawInfo() {
   const m = S.list[V.i]; if (!m) return;
   let d;
@@ -1203,7 +1218,8 @@ function closeSettings() { $('#settings').hidden = true; }
 async function drawSettings() {
   const st = await api('/api/status');
   S.canPick = st.pick;
-  $('#verText').textContent = ` ${st.version}`;
+  $('#verText').textContent = `バージョン ${st.version}`;
+  $('#aboutData').textContent = st.data || 'data フォルダ';
   const off = new Set((st.scan.offline || []).map(f => f.toLowerCase()));
   $('#folderList').innerHTML = st.folders.map(f => `<div><span>${esc(f)}${off.has(f.toLowerCase()) ? ' <b class="err-text">見つかりません</b>' : ''}</span>
     ${off.has(f.toLowerCase()) ? `<button class="ghost" data-freloc="${esc(f)}" title="ドライブの文字が変わった・別の PC に移したとき。★・ラベル・アルバムを引き継ぎます">場所を付け替える…</button>` : ''}<button class="ghost" data-frm="${esc(f)}">外す</button></div>`).join('') || '<p class="muted">まだありません。</p>';
@@ -1214,7 +1230,54 @@ async function drawSettings() {
   drawPriv();
   drawMcp();
   drawFreg();
+  drawTools();
 }
+// ---------- 便利機能：サインインしたら開く・デスクトップの背景・スライドショー ----------
+async function drawTools() {
+  $('#ssSec').value = String(SS.sec); $('#ssVideo').value = SS.video; $('#ssMute').checked = SS.mute;
+  try {
+    const a = await api('/api/autostart');
+    $('#autoOn').checked = a.on; $('#autoMin').checked = a.minimized; $('#autoMin').disabled = !a.on;
+    $('#autoNote').textContent = (a.stale ? 'ショートカットの行き先がこの Kasane と違います（オンにし直すと直ります）。' : '') + 'Windows の「設定 → アプリ → スタートアップ」にも出るので、そちらからも止められます。';
+  } catch { }
+  try { drawWall(await api('/api/wallpaper')); } catch { }
+}
+function drawWall(w) {
+  $('#wpOn').checked = w.on; $('#wpBox').hidden = !w.on;
+  $('#wpEvery').value = String(w.every); $('#wpSource').value = w.source; $('#wpFit').value = w.fit; $('#wpCaps').checked = w.caps;
+  $('#wpAlbum').innerHTML = S.albums.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
+  $('#wpAlbum').hidden = w.source !== 'album';
+  if (w.album != null) $('#wpAlbum').value = String(w.album);
+  const left = w.next_in == null ? '' : w.next_in < 60 ? 'まもなく次へ' : `あと ${Math.round(w.next_in / 60)} 分で次へ`;
+  $('#wpStat').className = w.error ? 'err-text' : 'muted';
+  $('#wpStat').textContent = w.error || (w.on ? [w.current ? `いま：${w.current.name}` : '', w.count != null ? `${w.count.toLocaleString()} 枚から` : '', left].filter(Boolean).join('　') : '');
+}
+async function setWall(body) { try { drawWall(await api('/api/wallpaper', body)); } catch (e) { toast(e.message, true); } }
+async function setAuto(body) {
+  try { await api('/api/autostart', body); } catch (e) { toast(e.message, true); }
+  drawTools();
+}
+$('#autoOn').onchange = e => setAuto({ on: e.target.checked });
+$('#autoMin').onchange = e => setAuto({ minimized: e.target.checked });
+$('#wpOn').onchange = async e => {
+  const on = e.target.checked;
+  await setWall({ on });
+  toast(on ? 'デスクトップの背景を替えていきます' : 'デスクトップの背景を元に戻しました');
+  if (on) setTimeout(() => api('/api/wallpaper').then(drawWall).catch(() => { }), 2500);
+};
+$('#wpEvery').onchange = e => setWall({ every: +e.target.value });
+$('#wpSource').onchange = e => {
+  const v = e.target.value;
+  if (v === 'album' && !S.albums.length) { toast('アルバムがまだありません', true); e.target.value = 'all'; return; }
+  setWall(v === 'album' ? { source: v, album: +($('#wpAlbum').value || S.albums[0].id) } : { source: v });
+};
+$('#wpAlbum').onchange = e => setWall({ source: 'album', album: +e.target.value });
+$('#wpFit').onchange = e => setWall({ fit: e.target.value });
+$('#wpCaps').onchange = e => setWall({ caps: e.target.checked });
+$('#wpNow').onclick = async () => { await setWall({ now: true }); toast('次の写真にします…'); setTimeout(() => api('/api/wallpaper').then(drawWall).catch(() => { }), 2500); };
+$('#ssSec').onchange = e => { SS.sec = +e.target.value; localStorage.setItem('ks.ssSec', String(SS.sec)); };
+$('#ssVideo').onchange = e => { SS.video = e.target.value; localStorage.setItem('ks.ssVideo', SS.video); };
+$('#ssMute').onchange = e => { SS.mute = e.target.checked; localStorage.setItem('ks.ssMute', SS.mute ? '1' : '0'); vcBind(); };
 // ---------- エクスプローラーから開く ----------
 async function drawFreg() {
   let st; try { st = await api('/api/filereg'); } catch { return; }

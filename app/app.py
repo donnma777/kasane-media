@@ -184,16 +184,28 @@ def clear_cache(win):
         print('キャッシュを消せませんでした:', e)
 
 
+def autostart_refresh():
+    try:
+        import autostart
+        autostart.refresh()   # フォルダを動かしていたら、サインインで開くショートカットの行き先を直す
+    except Exception as e:
+        print('スタートアップのショートカットを直せませんでした:', e)
+
+
 def main():
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)   # タスクバーで Python と別のアプリに
     except Exception:
         pass
+    # Windows にサインインしたときに開いた（スタートアップのショートカット。Kasane.exe からは「startup」）
+    startup = '--startup' in sys.argv or sys.argv[1:] == ['startup']
     import filereg
-    _mode, paths = filereg.parse_args(sys.argv[1:], ('open',))   # エクスプローラーの「プログラムから開く」・右クリックから
+    _mode, paths = filereg.parse_args([a for a in sys.argv[1:] if a not in ('--startup', 'startup')], ('open',))   # エクスプローラーの「プログラムから開く」・右クリックから
     httpd = server.create_server()
     if httpd is None:
         if paths and send_to_running_app(paths):
+            return
+        if startup:   # もう開いている（サインインのときは前に出さずに終わる）
             return
         if not ask_running_app_to_focus():
             message(f'ポート {server.PORT} をほかのソフトが使っているため起動できません。'
@@ -202,6 +214,7 @@ def main():
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     portable_shortcut()
     threading.Thread(target=server.filereg_refresh, daemon=True).start()
+    threading.Thread(target=autostart_refresh, daemon=True).start()
     if paths:
         server.open_paths(paths)   # 画面ができたら、画面のほうから取りに来る
 
@@ -210,7 +223,8 @@ def main():
         'Kasane', server.URL,
         width=st.get('width', 1280), height=st.get('height', 820),
         x=st.get('x'), y=st.get('y'), min_size=(820, 520),
-        background_color='#121318', text_select=False)
+        background_color='#121318', text_select=False,
+        minimized=startup and bool(server.lib.get_setting('autostart_minimized', False)))   # サインインのときは、選んでいれば最小化で
     server.hooks['pick_folder'] = lambda: pick_folder(win)
     server.hooks['focus'] = lambda: focus(win)
     server.hooks['save_file'] = lambda filename: save_file(win, filename)

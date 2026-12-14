@@ -122,6 +122,7 @@
       <button data-st="phone">スマホで見る</button>
       <button data-st="priv">隠すフォルダ</button>
       <button data-st="link">連携</button>
+      <button data-st="tools">便利機能</button>
       <button data-st="about">このアプリについて</button>
     </nav>
     <button id="btnSetClose" class="ghost set-close" title="閉じる（Esc）">✕ 閉じる</button>
@@ -178,10 +179,55 @@
     <p class="muted">写真・動画（たくさん選んでも）やフォルダを右クリックしたときの「プログラムから開く」と「Kasane で開く」に出します。この PC のいまのユーザーの分だけで、ダブルクリックで開くアプリは変えません。ライブラリの外のファイルも見られます（ライブラリには入れません）。Windows 11 では「Kasane で開く」は「その他のオプションを確認」の中に出ます。</p>
     <div id="fregBox"></div>
   </section>
+  <section data-sec="tools" hidden>
+    <h3>サインインしたら開く</h3>
+    <label class="chk"><input type="checkbox" id="autoOn"> Windows にサインインしたら Kasane を開く</label>
+    <label class="chk"><input type="checkbox" id="autoMin"> そのときは最小化して開く（デスクトップの背景だけ替えたいときなど）</label>
+    <p class="muted small" id="autoNote">Windows の「設定 → アプリ → スタートアップ」にも出るので、そちらからも止められます。</p>
+
+    <h3>デスクトップの背景</h3>
+    <label class="chk"><input type="checkbox" id="wpOn"> Kasane の写真で、デスクトップの背景を替えていく</label>
+    <div id="wpBox">
+      <div class="row"><span>替える間隔</span><select id="wpEvery"><option value="5">5 分</option><option value="15">15 分</option><option value="30">30 分</option><option value="60">1 時間</option><option value="180">3 時間</option><option value="1440">1 日</option></select>
+        <span>使う写真</span><select id="wpSource"><option value="all">全部の写真</option><option value="fav">お気に入り</option><option value="rating">★3 つ以上</option><option value="album">アルバム…</option></select><select id="wpAlbum" hidden></select></div>
+      <div class="row"><span>合わせ方</span><select id="wpFit"><option value="fill">画面いっぱい（はみ出したところは切る）</option><option value="fit">写真を全部入れる（余白は同じ写真をぼかして）</option></select></div>
+      <label class="chk"><input type="checkbox" id="wpCaps"> スクショ・録画の画面写真も使う</label>
+      <div class="row"><button id="wpNow">今すぐ替える</button><span class="muted" id="wpStat"></span></div>
+    </div>
+    <p class="muted">Kasane を開いているあいだだけ替わります（閉じると最後の写真のままです）。隠すフォルダ・非表示にしたもの・動画は使いません。背景にしている写真を隠したときは、すぐ別の写真に替えます。オフにすると、始める前の背景に戻します。</p>
+
+    <h3>スライドショー</h3>
+    <div class="row"><span>写真を出す時間</span><select id="ssSec"><option value="3">3 秒</option><option value="4">4 秒</option><option value="6">6 秒</option><option value="10">10 秒</option><option value="20">20 秒</option><option value="60">1 分</option></select></div>
+    <div class="row"><span>動画</span><select id="ssVideo"><option value="full">最後まで流す</option><option value="10">はじめの 10 秒だけ</option><option value="30">はじめの 30 秒だけ</option><option value="skip">動画は飛ばす</option></select></div>
+    <label class="chk"><input type="checkbox" id="ssMute"> スライドショーの動画は音を消す</label>
+    <p class="muted">写真を大きく見る画面の「▶ スライドショー」（スペースキー）で、いま並んでいる順に流します。全画面（F11）でも使えます。</p>
+  </section>
   <section data-sec="about" hidden>
-    <h3>このアプリについて</h3>
-    <p class="muted">Kasane（重）<span id="verText"></span> — 写真・動画をこの PC の中だけで整理します。★・お気に入り・ラベル・アルバム・回転・直した日付は Kasane の中に覚え、元のファイルには書きません。</p>
-    <p class="muted">地名のデータ：GeoNames（CC BY 4.0）をもとにしています。</p>
+    <div class="about-head">
+      <img src="/static/icon.png" alt="" width="56" height="56">
+      <div><div class="about-name">Kasane（重）</div><div class="muted">PC の中だけで動く写真・動画の整理 · <span id="verText"></span></div></div>
+    </div>
+    <p class="muted">★・お気に入り・ラベル・アルバム・回転・直した日付は Kasane の中に覚え、元のファイルには書きません。</p>
+
+    <h3>作った人</h3>
+    <div class="about-links">
+      <a href="https://donnma.com/" target="_blank" rel="noopener"><b>どんまうんど</b><small>donnma.com（どんま）</small></a>
+      <a href="https://donnma.com/tool/" target="_blank" rel="noopener"><b>どんまうんど-Tools</b><small>配信オーバーレイ・画像づくりなど、ほかの無料ツール</small></a>
+      <a href="https://twitter.com/donnma777" target="_blank" rel="noopener"><b>X（@donnma777）</b><small>お知らせ</small></a>
+      <a href="https://donnma.com/form/" target="_blank" rel="noopener"><b>お問い合わせ</b><small>donnma.com のフォーム</small></a>
+    </div>
+
+    <h3>規約など</h3>
+    <div class="about-links">
+      <a href="https://donnma.com/tool/terms/" target="_blank" rel="noopener"><b>利用規約</b><small>どんまうんど-Tools の利用規約</small></a>
+      <a href="https://donnma.com/policy/" target="_blank" rel="noopener"><b>プライバシーポリシー</b><small>donnma.com</small></a>
+    </div>
+
+    <h3>データとネット</h3>
+    <p class="muted">ライブラリ・設定・サムネイルはこの PC の中だけに置きます（<span id="aboutData" class="mono"></span>）。インターネットにはつなぎません。「スマホで見る」・テレビ（DLNA）は、オンにしたときだけ家のネットの中で開きます。</p>
+
+    <h3>使っているソフト・データ</h3>
+    <p class="muted">Python、pywebview（Microsoft Edge WebView2）、Pillow、comtypes、PyWinRT ほか。それぞれのライセンスに従って使っています。地名のデータは GeoNames（CC BY 4.0）をもとにしています。</p>
   </section>
   </div></div>
 </div>

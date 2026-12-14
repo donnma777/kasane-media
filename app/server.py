@@ -28,6 +28,7 @@ import portconf
 import similar
 import thumbs
 import videocut
+import wallpaper
 import captures
 import search
 from library import Library
@@ -215,6 +216,27 @@ def cap_of(m):
     if r is None:
         r = _cap_cache[k] = captures.classify({**m, 'width': w, 'height': h})
     return r
+
+
+# ---------- デスクトップの背景（Kasane の写真で、決めた間隔ごとに替える） ----------
+def wall_candidates(c):
+    """背景に使ってよい写真：隠すフォルダ・非表示・動画は使わない。スクショは選んだときだけ"""
+    ms = [m for m in visible(lib.all(), always=True) if not m['hidden'] and m['kind'] == 'photo']
+    if not c.get('caps'):
+        ms = [m for m in ms if not cap_of(m)[0]]
+    src = c.get('source')
+    if src == 'fav':
+        ms = [m for m in ms if m['fav']]
+    elif src == 'rating':
+        ms = [m for m in ms if (m['rating'] or 0) >= 3]
+    elif src == 'album':
+        a = next((a for a in lib.albums() if a['id'] == c.get('album')), None)
+        keep = set(a['items']) if a else set()
+        ms = [m for m in ms if m['id'] in keep]
+    return ms
+
+
+WALL = wallpaper.Wallpaper(DATA, lambda: lib.get_setting('wallpaper'), lambda c: lib.set_setting('wallpaper', c), wall_candidates, thumbs.render)
 
 
 # ---------- 条件で自動のアルバム（探す条件を覚えておく。中身はそのつど探す） ----------
@@ -761,9 +783,14 @@ class Handler(BaseHTTPRequestHandler):
                                'ver': lib.version, 'pick': bool(hooks['pick_folder']), 'export': export.STATE,
                                'import': {k: v for k, v in importer.STATE.items()}, 'similar': similar.STATE,
                                'cut': videocut.STATE, 'proposals': sum(p['status'] == 'pending' for p in PROPOSALS),
-                               'priv': PRIV['shown'], 'open': bool(OPEN['queue'])})
+                               'priv': PRIV['shown'], 'open': bool(OPEN['queue']), 'data': DATA})
         if path == '/api/media':
             return self._json(compact())
+        if path == '/api/wallpaper':
+            return self._json(WALL.status())
+        if path == '/api/autostart':
+            import autostart
+            return self._json({**autostart.status(), 'minimized': bool(lib.get_setting('autostart_minimized', False))})
         if path == '/api/filereg':
             return self._json(filereg_conf().status())
         m = re.fullmatch(r'/api/media/(-?\d+)', path)
@@ -949,7 +976,20 @@ class Handler(BaseHTTPRequestHandler):
             lib.set_user(ids(), {'rating': max(0, min(5, int(b.get('rating') or 0)))})
             return self._json({'ok': True})
         if path == '/api/private':
-            return self._json(self._private(b))
+            r = self._private(b)
+            WALL.wake.set()   # 背景にしている写真を隠したら、すぐ替える
+            return self._json(r)
+        if path == '/api/wallpaper':
+            return self._json(WALL.set(b))
+        if path == '/api/autostart':
+            import autostart
+            if 'minimized' in b:
+                lib.set_setting('autostart_minimized', bool(b['minimized']))
+            try:
+                st = autostart.set_on(bool(b['on'])) if 'on' in b else autostart.status()
+            except Exception as e:
+                raise ApiError(500, f'スタートアップに登録できませんでした：{e}')
+            return self._json({**st, 'minimized': bool(lib.get_setting('autostart_minimized', False))})
         if path == '/api/window':   # 窓の全画面 {full: true・false・null（切り替え）}。アプリの窓がないとき（ブラウザ）は full: null で、画面のほうで全画面にする
             if not hooks['fullscreen']:
                 return self._json({'full': None})
@@ -1014,6 +1054,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'ok': True})
         if path == '/api/hide':
             lib.set_user(ids(), {'hidden': 1 if b.get('hidden') else 0})
+            WALL.wake.set()
             return self._json({'ok': True})
         if path == '/api/fav':
             lib.set_user(ids(), {'fav': 1 if b.get('fav') else 0})
@@ -1688,6 +1729,8 @@ def create_server():
     if lib.folders():
         start_scan()
     LAN.start()   # 設定で「スマホで見る」をオンにしていれば
+    if WALL.conf()['on']:
+        WALL.start()   # デスクトップの背景を替える
     return server
 
 
