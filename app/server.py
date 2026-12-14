@@ -391,7 +391,7 @@ def _ext_item(m):
 def open_paths(paths):
     """エクスプローラーから開かれた：最初のファイルを大きく見る。同じ時に選んで開いた 2 つ目からは数えない
     （エクスプローラーはファイルごとに別々にアプリを起動するため）"""
-    paths = [os.path.abspath(p) for p in paths if os.path.isfile(p) and media.kind_of(p)]
+    paths = [os.path.abspath(p) for p in paths if os.path.isdir(p) or (os.path.isfile(p) and media.kind_of(p))]
     if not paths:
         return {'ok': False, 'error': '写真・動画のファイルではありません'}
     now = time.time()
@@ -400,6 +400,14 @@ def open_paths(paths):
         return {'ok': True, 'skipped': True}
     OPEN['last'] = now
     p = paths[0]
+    if os.path.isdir(p):
+        req = _open_dir(p)
+        if 'file' not in req:
+            OPEN['queue'].append(req)
+            if hooks['focus']:
+                hooks['focus']()
+            return {'ok': True}
+        p = req['file']
     k = lib.known().get(p)
     m = lib.get(k[0]) if k else None
     if m and not m['missing']:
@@ -430,11 +438,40 @@ def open_paths(paths):
     return {'ok': True}
 
 
+def _open_dir(d):
+    """フォルダを開いた：ライブラリの中ならそのフォルダへ移る（{'dir'}）。外なら中の最初の写真を大きく見る（{'file'}）"""
+    n = os.path.normcase(os.path.join(d, ''))
+    if any(n.startswith(os.path.normcase(os.path.join(f, ''))) for f in lib.folders()):
+        fs = private_folders()
+        if fs and _under(d, fs):
+            return {'error': '隠すフォルダの中です。「いまだけ見せる」にしてから開いてください'}
+        return {'dir': os.path.normpath(d)}
+    try:
+        names = sorted((x for x in os.listdir(d) if media.kind_of(x) and os.path.isfile(os.path.join(d, x))), key=lambda x: x.lower())
+    except OSError:
+        names = []
+    if not names:
+        return {'error': 'このフォルダには写真・動画がありません（中のフォルダは見ません）'}
+    return {'file': os.path.join(d, names[0])}
+
+
 def filereg_conf():
     import filereg
     exts = sorted(media.PHOTO_EXTS | media.VIDEO_EXTS)
     return filereg.FileReg('Kasane', 'Kasane.Media', 'Kasane の写真・動画', os.path.join(STATIC, 'icon.ico'),
-                           filereg.launch_command(ROOT, BASE, 'Kasane.exe'), exts, [('open', 'Kasane で開く', 'open')])
+                           filereg.launch_command(ROOT, BASE, 'Kasane.exe'), exts, [('open', 'Kasane で開く', 'open')],
+                           folder_verbs=[('open', 'Kasane で開く', 'open')])
+
+
+def filereg_refresh():
+    """前の版の形で登録してあれば、起動したときに今の形へ直す（フォルダを動かしたときは触らない）"""
+    try:
+        fr = filereg_conf()
+        st = fr.status()
+        if st['registered'] and st['old'] and not st['moved']:
+            fr.register()
+    except Exception as e:
+        print('エクスプローラーの登録を直せませんでした:', e)
 
 
 def ensure_library_folder(p):
@@ -919,7 +956,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'requests': q_})
         if path == '/api/filereg':
             fr = filereg_conf()
-            return self._json(fr.register() if b.get('on') else fr.unregister())
+            return self._json(fr.register(b.get('folders')) if b.get('on') else fr.unregister())
         if path == '/api/open':
             m = self._media(b.get('id') or 0)
             os.startfile(m['path'])   # 既定のアプリで開く（画面で流せない動画など）

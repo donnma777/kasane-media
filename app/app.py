@@ -20,6 +20,13 @@ if sys.stdout is None or sys.stderr is None:
     _log = open(os.path.join(DATA, 'app.log'), 'a', encoding='utf-8', buffering=1)
     sys.stdout = sys.stderr = _log
 
+if __name__ == '__main__':   # エクスプローラーから開いたとき、もう開いていればすぐ渡して終わる
+    import filereg  # noqa: E402
+    import portconf  # noqa: E402
+    _mode, _paths = filereg.parse_args(sys.argv[1:], ('open',))
+    if _paths and filereg.forward(portconf.read(), {'paths': _paths}):
+        sys.exit(0)
+
 import webview  # noqa: E402
 
 import server  # noqa: E402
@@ -181,6 +188,7 @@ def main():
         return
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     portable_shortcut()
+    threading.Thread(target=server.filereg_refresh, daemon=True).start()
     if paths:
         server.open_paths(paths)   # 画面ができたら、画面のほうから取りに来る
 

@@ -995,7 +995,14 @@ async function drawSettings() {
 async function drawFreg() {
   let st; try { st = await api('/api/filereg'); } catch { return; }
   $('#fregBox').innerHTML = `<div class="row"><span>${st.registered ? (st.moved ? '登録してあります（前の場所の Kasane を指しています。登録し直してください）' : '登録してあります') : 'まだ登録していません'}</span><span class="sp"></span>
-    ${st.registered ? `${st.moved ? '<button data-freg="1" class="primary">登録し直す</button>' : ''}<button data-freg="0">外す</button>` : '<button data-freg="1" class="primary">登録する</button>'}</div>`;
+    ${st.registered ? `${st.moved || st.old ? '<button data-freg="1" class="primary">登録し直す</button>' : ''}<button data-freg="0">外す</button>` : '<button data-freg="1" class="primary">登録する</button>'}</div>
+    ${st.registered ? `<label class="chk"><input type="checkbox" id="fregDir"${st.folders ? ' checked' : ''}> フォルダの右クリックにも出す（ライブラリの中のフォルダはそのフォルダへ、外のフォルダは中の写真を大きく見る）</label>` : ''}`;
+  const d = $('#fregDir');
+  if (d) d.onchange = async () => {
+    try { await api('/api/filereg', { on: true, folders: d.checked }); toast(d.checked ? 'フォルダの右クリックにも出すようにしました' : 'フォルダの右クリックから外しました'); }
+    catch (er) { toast(er.message, true); }
+    drawFreg();
+  };
 }
 $('#fregBox').onclick = async e => {
   const b = e.target.closest('[data-freg]'); if (!b) return;
@@ -1009,6 +1016,11 @@ async function takeOpen() {
   const q = r.requests.at(-1); if (!q) return;
   if (q.error) { toast(q.error, true); return; }
   if (!$('#viewer').hidden) closeViewer();
+  if (q.dir) {   // ライブラリの中のフォルダを開いた：そのフォルダへ（大文字・小文字は今のライブラリの書き方に合わせる）
+    const lo = q.dir.toLowerCase(), hit = S.all.find(x => x.folder.toLowerCase() === lo || x.folder.toLowerCase().startsWith(lo + '\\'));
+    navigate('folder', hit ? hit.folder.slice(0, q.dir.length) : (S.roots.find(r => r.toLowerCase() === lo) || q.dir));
+    return;
+  }
   if (q.items) { openViewerList(q.items, Math.max(0, q.items.findIndex(x => x.id === q.id))); return; }
   let m = S.byId.get(q.id);
   if (!m) { await loadMedia(); m = S.byId.get(q.id); }
