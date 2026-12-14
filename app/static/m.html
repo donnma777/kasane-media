@@ -18,9 +18,20 @@ button { font: inherit; color: inherit; background: var(--bg3); border: 0; borde
 header { position: sticky; top: 0; z-index: 5; background: #121318ee; backdrop-filter: blur(8px); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; }
 header img { width: 26px; height: 26px; }
 header .tt { font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tabs { display: flex; gap: 4px; order: 9; width: 100%; overflow-x: auto; scrollbar-width: none; }
-.tabs::-webkit-scrollbar { display: none; }
-.tabs button { flex: 1 0 auto; white-space: nowrap; padding: 6px 10px; background: transparent; color: var(--muted); }
+/* 左のメニュー（☰ で出す。PC のサイドバーと同じ並び） */
+#nav { position: fixed; top: 0; bottom: 0; left: 0; z-index: 16; width: min(80vw, 290px); background: var(--bg2); overflow-y: auto;
+  padding: calc(12px + env(safe-area-inset-top)) 8px calc(16px + env(safe-area-inset-bottom)); transform: translateX(-102%); transition: transform .22s; box-shadow: 6px 0 24px #0008; }
+body.nav #nav { transform: none; }
+#scrim { position: fixed; inset: 0; z-index: 15; background: #0008; }
+#nav .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 12px; font-weight: 700; font-size: 17px; }
+#nav .brand img { width: 28px; height: 28px; }
+#nav button { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; background: transparent; padding: 10px 12px; border-radius: 8px; }
+#nav button .n { margin-left: auto; color: var(--muted); font-size: 13px; }
+#nav button.on { background: var(--sel, #2f3a63); color: #fff; }
+#nav .sec { color: var(--muted); font-size: 12px; padding: 14px 12px 4px; }
+#nav .sub button { padding: 8px 12px; font-size: 14px; }
+#nav .sub button b { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#btnNav { padding: 4px 10px; font-size: 20px; background: transparent; }
 #sbar { order: 10; width: 100%; display: flex; gap: 6px; }
 #sbar input, #sbar select { font: inherit; font-size: 16px; color: var(--text); background: var(--bg3); border: 0; border-radius: 8px; padding: 7px 10px; }
 #sbar input { flex: 1; min-width: 0; }
@@ -29,7 +40,6 @@ header .tt { font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; t
 .vtags { margin-top: 2px; display: flex; flex-wrap: wrap; gap: 4px; }
 .vtags span { background: #fff2; border-radius: 10px; padding: 0 8px; font-size: 12px; }
 .vstar { color: #f5c04a; }
-.tabs button.on { background: var(--bg3); color: var(--text); }
 #back { padding: 4px 12px; font-size: 20px; background: transparent; }
 .mh { padding: 14px 12px 6px; font-weight: 700; }
 .mh small { color: var(--muted); font-weight: 400; margin-left: 6px; }
@@ -84,8 +94,8 @@ body.selecting main { padding-bottom: 70px; }
 #pinDlg .go { background: var(--accent); color: #fff; }
 .grid .c .s { position: absolute; right: 4px; top: 3px; font-size: 12px; text-shadow: 0 0 3px #000; }
 #btnLock.open { background: #ff6b8a33; }
-.tabs button.only { flex: none; padding: 6px 10px; border: 1px solid #ff6b8a66; }
-.tabs button.only.on { background: #ff6b8a44; color: var(--text); }
+#nav button.only { border: 1px solid #ff6b8a66; margin-top: 6px; }
+#nav button.only.on { background: #ff6b8a44; }
 body.only header { box-shadow: inset 0 -2px 0 #ff6b8a88; }
 .allsave { display: flex; justify-content: flex-end; padding: 8px 12px 4px; }
 </style>
@@ -93,9 +103,8 @@ body.only header { box-shadow: inset 0 -2px 0 #ff6b8a88; }
 <body>
 <header>
   <button id="back" hidden>‹</button>
-  <img src="/static/icon.png" alt="" id="logo">
+  <button id="btnNav" title="メニュー" aria-label="メニュー">☰</button>
   <span class="tt" id="title">Kasane</span>
-  <div class="tabs" id="tabs"><button data-tab="photos" class="on">写真</button><button data-tab="albums" id="tabAlb">アルバム</button><button data-tab="dirs">フォルダ</button><button data-tab="labels" id="tabLbl" hidden>ラベル</button><button data-tab="places" id="tabPl" hidden>場所</button><button data-tab="caps" id="tabCap" hidden>スクショ・録画</button><button id="tabSec" class="only" hidden title="隠したものだけ出す・全部に戻す">🔒だけ</button></div>
   <div id="sbar" hidden><input id="q" type="search" placeholder="探す（名前・2024-05・ラベル・★4・動画）" autocomplete="off" enterkeyhint="search">
     <select id="star" title="★で絞る"><option value="0">★ すべて</option><option value="1">★1 以上</option><option value="2">★2 以上</option><option value="3">★3 以上</option><option value="4">★4 以上</option><option value="5">★5</option></select></div>
   <div id="tools"><button class="hb" id="btnFind" title="探す・★で絞る">🔍</button><button class="hb" id="btnLock" hidden title="隠したものを開く">🔒</button><button class="hb" id="btnUp" hidden title="スマホから送る">＋</button><button class="hb" id="btnSel" hidden>選ぶ</button></div>
@@ -104,6 +113,14 @@ body.only header { box-shadow: inset 0 -2px 0 #ff6b8a88; }
 <div id="selBar" hidden><span id="selN">0件</span><button id="selAll">全部</button><button class="go" id="selSave">保存（ZIP）</button><button id="selEnd">やめる</button></div>
 <div id="pinDlg" hidden><form id="pinForm"><b>隠したものを開く</b><small style="color:var(--muted)">PC の Kasane で決めた暗証番号</small><input type="password" id="pinIn" inputmode="numeric" autocomplete="off"><div class="err" id="pinErr"></div><div class="row"><button type="button" id="pinNo">やめる</button><button class="go">開く</button></div></form></div>
 <div id="up" hidden><div id="upMsg"></div><div class="bar"><i id="upBar"></i></div></div>
+<div id="scrim" hidden></div>
+<nav id="nav" aria-label="メニュー">
+  <div class="brand"><img src="/static/icon.png" alt="">Kasane</div>
+  <div id="tabs"><button data-tab="photos" class="on">写真<span class="n" id="nPh"></span></button><button data-tab="albums" id="tabAlb">アルバム<span class="n" id="nAl"></span></button><button data-tab="dirs">フォルダ</button><button data-tab="labels" id="tabLbl" hidden>ラベル</button><button data-tab="places" id="tabPl" hidden>場所</button><button data-tab="caps" id="tabCap" hidden>スクショ・録画<span class="n" id="nCp"></span></button>
+    <button id="tabSec" class="only" hidden title="隠したものだけ出す・全部に戻す">🔒 隠したものだけ</button></div>
+  <div id="navAlb" class="sub"></div>
+  <div id="navLbl" class="sub"></div>
+</nav>
 <main id="main"><p class="msg">読み込んでいます…</p></main>
 <div id="viewer" hidden>
   <div class="vbar top"><button id="vClose">✕</button><div class="info" id="vInfo"></div></div>
@@ -244,7 +261,8 @@ function show(keep) {
   $('#tabSec').classList.toggle('on', S.only); document.body.classList.toggle('only', S.only);
   const ok = keep;
   const deep = !!S.album || S.tab === 'dirs' && !!S.dir || S.tab === 'labels' && S.label !== null || S.tab === 'places' && S.place !== null;
-  $('#back').hidden = !deep; $('#logo').hidden = deep;
+  $('#back').hidden = !deep;
+  drawNav();
   $('#btnFind').classList.toggle('act', filtering());
   const hit = list => filtering() ? `<div class="hit">${list.length.toLocaleString()}件${S.star ? `（★${S.star}${S.star < 5 ? ' 以上' : ''}）` : ''}</div>` : '';
   if (S.album) {
@@ -291,8 +309,31 @@ function show(keep) {
   scrollTo(0, keep ? y : 0);
   if (S.sel) selPaint();
 }
-$('#tabSec').onclick = () => { S.only = !S.only; S.album = null; S.dir = ''; show(); };
-$('#tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { S.tab = b.dataset.tab; S.album = null; S.dir = ''; S.label = S.place = null; show(); } };
+$('#tabSec').onclick = () => { S.only = !S.only; S.album = null; S.dir = ''; navClose(); show(); };
+$('#tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) { S.tab = b.dataset.tab; S.album = null; S.dir = ''; S.label = S.place = null; navClose(); show(); } };
+// 左のメニュー：☰ で出す。外をさわる・左へはらう・選ぶと閉じる。アルバムとラベルは名前で並べる（PC のサイドバーと同じ）
+function navOpen() { document.body.classList.add('nav'); $('#scrim').hidden = false; }
+function navClose() { document.body.classList.remove('nav'); $('#scrim').hidden = true; }
+$('#btnNav').onclick = navOpen;
+$('#scrim').onclick = navClose;
+let nx = null;
+$('#nav').addEventListener('touchstart', e => { nx = e.touches[0].clientX; }, { passive: true });
+$('#nav').addEventListener('touchend', e => { if (nx !== null && e.changedTouches[0].clientX - nx < -60) navClose(); nx = null; }, { passive: true });
+function drawNav() {
+  const ps = pool();
+  $('#nPh').textContent = ps.length.toLocaleString();
+  $('#nCp').textContent = ps.filter(m => m.cap).length || '';
+  const als = S.albums.map(a => ({ ...a, n: a.items.filter(id => keep(S.byId.get(id))).length })).filter(a => a.n || !(S.only || filtering()));
+  $('#nAl').textContent = als.length || '';
+  $('#navAlb').innerHTML = als.length ? '<div class="sec">アルバム</div>' + als.map(a => `<button data-nalb="${a.id}" class="${S.album === a.id ? 'on' : ''}"><b>${esc(a.name)}</b><span class="n">${a.n}</span></button>`).join('') : '';
+  const lb = new Map();
+  for (const m of ps) for (const l of m.labels) lb.set(l, (lb.get(l) || 0) + 1);
+  const ls = [...lb].sort((a, b) => a[0].localeCompare(b[0], 'ja', { numeric: true }));
+  $('#navLbl').innerHTML = ls.length ? '<div class="sec">ラベル</div>' + ls.map(([l, n]) => `<button data-nlbl="${esc(l)}" class="${S.tab === 'labels' && S.label === l ? 'on' : ''}"><b>🏷 ${esc(l)}</b><span class="n">${n}</span></button>`).join('') : '';
+  if (S.album || S.label !== null) document.querySelectorAll('#tabs [data-tab]').forEach(b => b.classList.remove('on'));
+}
+$('#navAlb').onclick = e => { const b = e.target.closest('[data-nalb]'); if (b) { S.tab = 'albums'; S.album = +b.dataset.nalb; S.dir = ''; S.label = S.place = null; navClose(); show(); } };
+$('#navLbl').onclick = e => { const b = e.target.closest('[data-nlbl]'); if (b) { S.tab = 'labels'; S.label = b.dataset.nlbl; S.album = null; S.dir = ''; S.place = null; navClose(); show(); } };
 // 探す・★：🔍 で欄を出す。閉じると絞り込みもやめる
 $('#btnFind').onclick = () => {
   const open = $('#sbar').hidden;
