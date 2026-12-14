@@ -52,7 +52,7 @@ const SUB_VIEWS = ['label', 'folder', 'album', 'place', 'smart', 'game'];
 function fromRows(r) {
   const F = r.fields;
   const ix = Object.fromEntries(F.map((f, i) => [f, i]));
-  S.folders = r.folders; S.roots = r.roots;
+  S.folders = r.folders; S.roots = r.roots; S.rootsHidden = r.roots_hidden || 0;
   S.all = r.rows.map(a => ({
     id: a[ix.id], video: !!a[ix.video], taken: a[ix.taken], w: a[ix.w], h: a[ix.h], dur: a[ix.dur], rating: a[ix.rating], fav: !!a[ix.fav],
     folder: r.folders[a[ix.fi]], name: a[ix.name], ext: a[ix.ext], size: a[ix.size], labels: a[ix.labels] || [], mtime: a[ix.mtime],
@@ -247,7 +247,7 @@ function render(rebuild = false) {
   $('#btnMode').hidden = !gridView;
   drawModeBtn();
   drawViewActions();
-  if (!S.roots.length && S.ver >= 0) {
+  if (!S.roots.length && !S.rootsHidden && S.ver >= 0) {
     $('#viewSub').textContent = '';
     c.innerHTML = `<div class="empty"><h2>写真・動画のフォルダを選んでください</h2><p>選んだフォルダの中（下のフォルダも）の写真・動画を、撮った日ごとに並べます。ファイルを動かしたり書き換えたりはしません。</p><div class="row"><button class="primary" id="emptyAdd">＋ フォルダを選ぶ</button></div></div>`;
     $('#emptyAdd').onclick = () => openSettings(true);
@@ -1033,6 +1033,7 @@ async function drawSettings() {
   $('#folderList').innerHTML = st.folders.map(f => `<div><span>${esc(f)}${off.has(f.toLowerCase()) ? ' <b class="err-text">見つかりません</b>' : ''}</span>
     ${off.has(f.toLowerCase()) ? `<button class="ghost" data-freloc="${esc(f)}" title="ドライブの文字が変わった・別の PC に移したとき。★・ラベル・アルバムを引き継ぎます">場所を付け替える…</button>` : ''}<button class="ghost" data-frm="${esc(f)}">外す</button></div>`).join('') || '<p class="muted">まだありません。</p>';
   if (st.folders.some(f => off.has(f.toLowerCase()))) $('#folderList').insertAdjacentHTML('beforeend', '<p class="muted small">見つからないフォルダの写真・動画は、★・ラベル・アルバムを消さずに残してあります（一覧には出しません）。外付けのドライブならつないでから「読み込み直す」、場所が変わったなら「場所を付け替える」。</p>');
+  if (st.folders_hidden) $('#folderList').insertAdjacentHTML('beforeend', `<p class="muted small">ほかに${st.folders_hidden}個（隠しているので出していません。「隠すフォルダ」で「いまだけ見せる」と出ます）</p>`);
   $('#folderPath').hidden = $('#btnAddPath').hidden = st.pick;
   drawLan(await api('/api/lan'));
   drawPriv();
@@ -1398,7 +1399,7 @@ $('#viewActions').addEventListener('click', e => { if (e.target.closest('[data-f
 async function privAct(body) {
   try { S.priv = await api('/api/private', body); } catch (e) { toast(e.message, true); return false; }
   await loadMedia();
-  if (!$('#settings').hidden) drawPriv();
+  if (!$('#settings').hidden) drawSettings();   // 読み込むフォルダの一覧も（隠しているあいだは隠すフォルダを出さない）
   return true;
 }
 async function privAddFolder(p) {
@@ -1416,7 +1417,7 @@ async function privShow() {
     toast('Windows Hello で確かめます…');
     try { S.priv = await api('/api/private', { action: 'show', hello: true }); }
     catch (e) { why = e.message; }
-    if (S.priv.shown) { await loadMedia(); if (!$('#settings').hidden) drawPriv(); toast('隠したフォルダを見せています（Ctrl+Shift+H でまた隠す）'); return; }
+    if (S.priv.shown) { await loadMedia(); if (!$('#settings').hidden) drawSettings(); toast('隠したフォルダを見せています（Ctrl+Shift+H でまた隠す）'); return; }
   }
   if (S.priv.pin) { pin = await ask(why ? `${why}。暗証番号で開きます` : '暗証番号', '見せる', { password: true }); if (pin === null) return; }
   if (await privAct({ action: 'show', pin })) toast('隠したフォルダを見せています（Ctrl+Shift+H でまた隠す）');

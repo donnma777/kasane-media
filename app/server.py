@@ -144,6 +144,14 @@ def private_folders(always=False):
     return priv_conf()['folders'] if always or not PRIV['shown'] else []
 
 
+def shown_roots():
+    """画面に出す「読み込むフォルダ」：隠しているあいだは、隠すフォルダ（とその中）を出さない。(出すもの, 出さない数)"""
+    fs = lib.folders()
+    pf = private_folders()
+    keep = [f for f in fs if not _under(f, pf)] if pf else fs
+    return keep, len(fs) - len(keep)
+
+
 def visible(ms, always=False):
     fs = private_folders(always)
     return [m for m in ms if not _under(m['folder'], fs)] if fs else list(ms)
@@ -185,7 +193,7 @@ def compact():
                      1 if pfs and _under(m['folder'], pfs) else 0, cap, gi[game]])
     return {'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'rating', 'fav', 'fi', 'name', 'ext', 'size', 'labels', 'mtime', 'camera', 'gps',
                        'rot', 'pl', 'fixed', 'hid', 'pv', 'cap', 'gm'],
-            'folders': folders, 'places': places, 'games': games, 'rows': rows, 'ver': lib.version, 'roots': lib.folders(), 'albums': lib.albums(),
+            'folders': folders, 'places': places, 'games': games, 'rows': rows, 'ver': lib.version, 'roots': shown_roots()[0], 'roots_hidden': shown_roots()[1], 'albums': lib.albums(),
             'smart': smart_albums(), 'priv': priv_status()}
 
 
@@ -728,7 +736,7 @@ class Handler(BaseHTTPRequestHandler):
                 ctype += '; charset=utf-8'
             return self._file(fn, ctype, 'no-cache')
         if path == '/api/status':
-            return self._json({'version': VERSION, 'folders': lib.folders(), 'scan': media.STATE, 'thumbs': thumbs.status(),
+            return self._json({'version': VERSION, 'folders': shown_roots()[0], 'folders_hidden': shown_roots()[1], 'scan': media.STATE, 'thumbs': thumbs.status(),
                                'ver': lib.version, 'pick': bool(hooks['pick_folder']), 'export': export.STATE,
                                'import': {k: v for k, v in importer.STATE.items()}, 'similar': similar.STATE,
                                'cut': videocut.STATE, 'proposals': sum(p['status'] == 'pending' for p in PROPOSALS),
@@ -897,7 +905,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(400, 'フォルダの場所を入れてください')
                 p = hooks['pick_folder']() or ''
                 if not p:
-                    return self._json({'ok': False, 'folders': lib.folders()})
+                    return self._json({'ok': False, 'folders': shown_roots()[0]})
             p = os.path.abspath(p)
             if not os.path.isdir(p):
                 raise ApiError(400, 'そのフォルダは見つかりません')
@@ -908,12 +916,12 @@ class Handler(BaseHTTPRequestHandler):
             fs = [f for f in fs if not os.path.normcase(os.path.join(f, '')).startswith(n)] + [p]   # 中のフォルダは外側にまとめる
             lib.set_setting('folders', fs)
             start_scan()
-            return self._json({'ok': True, 'folders': fs})
+            return self._json({'ok': True, 'folders': shown_roots()[0]})
         if path == '/api/folders/remove':
             p = b.get('path') or ''
             lib.set_setting('folders', [f for f in lib.folders() if f != p])
             start_scan()   # 外したフォルダの写真・動画はライブラリから外す（ファイルはそのまま）
-            return self._json({'ok': True, 'folders': lib.folders()})
+            return self._json({'ok': True, 'folders': shown_roots()[0]})
         if path == '/api/scan':
             return self._json({'ok': start_scan()})
         if path == '/api/rate':
