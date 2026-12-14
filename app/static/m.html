@@ -143,11 +143,13 @@ body.only header { box-shadow: inset 0 -2px 0 #ff6b8a88; }
 <div id="viewer" hidden>
   <div class="vbar top"><button id="vClose">✕</button><div class="info" id="vInfo"></div></div>
   <div id="vStage"></div>
-  <div class="vbar bot"><div class="vedit" id="vEdit" hidden></div><a id="vSave" download hidden><button>保存</button></a></div>
+  <div class="vbar bot"><div class="vedit" id="vEdit" hidden></div><button id="vPip" hidden>⧉ 小窓</button><a id="vSave" download hidden><button>保存</button></a></div>
+<div id="pipHold" hidden></div>
 </div>
 <script>
 'use strict';
 const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
 // 合言葉は URL（QR コード）で受け取って覚え、URL からは消す
@@ -427,6 +429,7 @@ function lock(quiet) {
   fetch('/m/lock', { method: 'POST', keepalive: true, headers: { 'X-Kasane-Key': KEY, 'X-Kasane-Unlock': U } }).catch(() => {});
   U = ''; sessionStorage.removeItem('kasane.u');
   // すぐ画面から消す（アプリの切り替え画面に残さない）
+  pipDrop(true);
   S.all = S.all.filter(m => !m.sec); S.byId = new Map(S.all.map(m => [m.id, m])); S.unlocked = false;
   S.only = false;
   closeViewer();
@@ -472,15 +475,47 @@ $('#upFile').onchange = async e => {
 
 // 大きく見る：左右にスワイプで前後、タップで操作を出す・隠す
 function openViewer(i) { S.i = i; $('#viewer').hidden = false; document.body.style.overflow = 'hidden'; paint(); }
-function closeViewer() { $('#viewer').hidden = true; document.body.style.overflow = ''; $('#vStage').innerHTML = ''; }
+function closeViewer() { $('#viewer').hidden = true; document.body.style.overflow = ''; pipKeep(); $('#vStage').innerHTML = ''; }
+// 小窓（ピクチャインピクチャ）：小窓の動画は、ほかへ移っても・閉じても流れ続ける。隠したものは閉じるときに小窓も閉じる
+const pipOk = v => !!v && (document.pictureInPictureEnabled || (v.webkitSupportsPresentationMode && v.webkitSupportsPresentationMode('picture-in-picture')));
+const pipEl = () => document.pictureInPictureElement || $$('video').find(v => v.webkitPresentationMode === 'picture-in-picture') || null;
+function pipKeep() { const v = pipEl(); if (v && $('#vStage').contains(v)) $('#pipHold').append(v); }
+function pipDrop(secOnly) {
+  const v = pipEl();
+  if (v && (!secOnly || v.dataset.sec)) {
+    if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+    else try { v.webkitSetPresentationMode('inline'); } catch {}
+  }
+  $$('#pipHold video').forEach(x => { if (!secOnly || x.dataset.sec) { x.pause(); x.remove(); } });
+}
+function pipLeft(v) {
+  if (!$('#pipHold').contains(v)) return;
+  const i = S.list.findIndex(x => x.id === +v.dataset.id);
+  if (!v.paused && i >= 0 && !document.hidden) openViewer(i); else { v.pause(); v.remove(); }
+}
+document.addEventListener('leavepictureinpicture', e => pipLeft(e.target), true);
+document.addEventListener('webkitpresentationmodechanged', e => { if (e.target.webkitPresentationMode !== 'picture-in-picture') pipLeft(e.target); }, true);
+$('#vPip').onclick = async () => {
+  const v = $('#vStage video'); if (!v) return;
+  try {
+    if (pipEl() === v) { if (document.pictureInPictureElement) await document.exitPictureInPicture(); else v.webkitSetPresentationMode('inline'); }
+    else if (v.requestPictureInPicture && document.pictureInPictureEnabled) await v.requestPictureInPicture();
+    else v.webkitSetPresentationMode('picture-in-picture');
+    if (v.paused) v.play().catch(() => {});
+  } catch (e) { toast('小窓にできませんでした'); }
+};
 function pane(m) {
-  if (m.video) return m.play ? `<video src="${fu(m)}" controls playsinline autoplay poster="${tu(m)}"></video>` : `<img src="${tu(m)}" alt=""><p>この動画はスマホでは流せません</p>`;
+  if (m.video) return m.play ? `<video src="${fu(m)}" data-id="${m.id}"${m.sec ? ' data-sec="1"' : ''} controls playsinline autoplay poster="${tu(m)}"></video>` : `<img src="${tu(m)}" alt=""><p>この動画はスマホでは流せません</p>`;
   return `<img src="${tu(m)}" data-big="${pu(m)}" alt="">`;
 }
 function paint() {
   const m = S.list[S.i];
   if (!m) { closeViewer(); return; }
-  $('#vStage').innerHTML = `<div class="pane">${pane(m)}</div>`;
+  pipKeep();
+  const held = m.video && $$('#pipHold video').find(v => +v.dataset.id === m.id);
+  $('#vStage').innerHTML = `<div class="pane">${held ? '' : pane(m)}</div>`;
+  if (held) $('#vStage .pane').append(held);
+  $('#vPip').hidden = !pipOk($('#vStage video'));
   const img = $('#vStage img[data-big]');
   if (img) { const big = new Image(); big.onload = () => { if (S.list[S.i] === m) img.src = big.src; }; big.src = img.dataset.big; }
   const tags = [...m.labels.map(l => `<span>🏷 ${esc(l)}</span>`), m.place ? `<span>📍 ${esc(m.place)}</span>` : ''].join('');

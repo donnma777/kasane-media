@@ -734,6 +734,7 @@ function openViewerList(list, i) {   // 思い出・似た写真など、今の�
 function closeViewer() {
   stopSlide(); cutClose();
   $('#viewer').hidden = true;
+  pipKeep();
   $('#vStage').innerHTML = '';
   if (V.temp) { V.temp = false; const st = $('#content').scrollTop; render(true); $('#content').scrollTop = st; draw(); return; }
   if (G.spacer) { scrollToIndex(V.i); draw(); }
@@ -743,11 +744,17 @@ async function showItem() {
   if (!m) { closeViewer(); return; }
   const st = $('#vStage');
   drawViewerBar();
-  if (m.video) {
+  pipKeep();
+  const held = m.video && $$('#pipHold video').find(v => +v.dataset.id === m.id);
+  if (held) {   // 小窓で流している動画に戻ってきた：そのまま続きを
+    st.innerHTML = ''; st.append(held);
+    held.onended = () => { if (V.slide) next(1); };
+  } else if (m.video) {
     const d = await api('/api/media/' + m.id).catch(() => ({ playable: true }));
     if (S.list[V.i] !== m) return;
+    pipKeep();
     st.innerHTML = d.playable
-      ? `<video src="/file/${m.id}" controls autoplay poster="${tu(m)}"></video>`
+      ? `<video src="/file/${m.id}" data-id="${m.id}" controls autoplay poster="${tu(m)}"></video>`
       : `<div class="noplay"><img src="${tu(m)}" alt=""><p>この形式（${esc(m.ext.toUpperCase())}）はこの画面では流せません。</p><button class="primary" data-va="open">ほかのアプリで開く</button></div>`;
     const vd = $('video', st);
     if (vd) vd.onended = () => { if (V.slide) next(1); };
@@ -773,6 +780,7 @@ function drawViewerBar() {
   if (m.id < 0) $('#vDate').insertAdjacentHTML('beforeend', '<span class="v-out" title="エクスプローラーから開いたファイル。★・ラベルなどは付けられません">ライブラリの外</span>');
   $('[data-va="rotate"]').hidden = m.video;
   $('[data-va="cut"]').hidden = !m.video;
+  $('[data-va="pip"]').hidden = !m.video || !PIP;
   if (!m.video && !$('#vCut').hidden) cutClose();
   $('#vFav').classList.toggle('on', m.fav); $('#vFav').textContent = m.fav ? '♥' : '♡';
   $('#vStars').innerHTML = [1, 2, 3, 4, 5].map(n => `<span data-vstar="${n}" class="${n <= m.rating ? 'on' : ''}">★</span>`).join('');
@@ -827,6 +835,31 @@ function next(d) {
   V.i = ni; showItem();
 }
 function startSlide() { V.slide = setInterval(() => { if (!S.list[V.i]?.video) next(1); }, 4000); drawViewerBar(); }
+// 小窓（ピクチャインピクチャ）：小窓で流している動画は、ほかの写真へ移っても・閉じても流れ続ける
+const PIP = !!document.pictureInPictureEnabled;
+function pipKeep() {   // ステージを入れ替える前に、小窓の動画だけ #pipHold へ逃がす
+  const v = document.pictureInPictureElement;
+  if (v && $('#vStage').contains(v)) { v.onended = null; $('#pipHold').append(v); }
+}
+async function pipToggle() {
+  const v = $('#vStage video'); if (!v || !PIP) return;
+  try {
+    if (document.pictureInPictureElement === v) await document.exitPictureInPicture();
+    else { await v.requestPictureInPicture(); if (v.paused) v.play().catch(() => { }); }
+  } catch (e) { toast('小窓にできませんでした：' + e.message, true); }
+}
+function pipDrop() {   // 隠すときなど：小窓をすぐ閉じる
+  if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => { });
+  $$('#pipHold video').forEach(v => { v.pause(); v.remove(); });
+}
+document.addEventListener('leavepictureinpicture', e => {
+  const v = e.target;
+  if (!$('#pipHold').contains(v)) return;
+  // 「タブに戻る」で戻ったとき（流れたまま）は、その動画を大きく見る画面で続ける。✕ で閉じたとき（止まる）は片づける
+  const i = S.list.findIndex(x => x.id === +v.dataset.id);
+  if (!v.paused && i >= 0 && !document.hidden) { V.i = i; $('#viewer').hidden = false; showItem(); }
+  else { v.pause(); v.remove(); }
+}, true);
 function stopSlide() { clearInterval(V.slide); V.slide = null; if (!$('#viewer').hidden) drawViewerBar(); }
 async function drawInfo() {
   const m = S.list[V.i]; if (!m) return;
@@ -863,7 +896,7 @@ $('#viewer').addEventListener('click', async e => {
   if (st && m && m.id >= 0) { const n = +st.dataset.vstar; setRating([m.id], m.rating === n ? 0 : n); return; }
   const a = e.target.closest('[data-va]')?.dataset.va;
   if (!a || !m) return;
-  if (m.id < 0 && !['close', 'prev', 'next', 'slide', 'info', 'open', 'reveal'].includes(a)) return;   // ライブラリの外：見るだけ
+  if (m.id < 0 && !['close', 'prev', 'next', 'slide', 'info', 'open', 'reveal', 'pip'].includes(a)) return;   // ライブラリの外：見るだけ
   if (a === 'close') closeViewer();
   else if (a === 'prev') next(-1);
   else if (a === 'next') next(1);
@@ -876,6 +909,7 @@ $('#viewer').addEventListener('click', async e => {
   else if (a === 'rotate') rotate([m.id], e.shiftKey ? -90 : 90);
   else if (a === 'date') openDate([m.id]);
   else if (a === 'cut') cutOpen();
+  else if (a === 'pip') pipToggle();
   else if (a === 'more') { const r = e.target.getBoundingClientRect(); showMenu(r.left - 150, r.bottom + 4, [
     { label: 'ラベルを付ける…', fn: () => addLabel([m.id]) },
     { label: 'アルバムへ…', fn: () => albumMenu([m.id], r.left - 150, r.bottom + 4) },
@@ -909,6 +943,7 @@ document.addEventListener('keydown', e => {
     else if (e.key === ' ' && !m0?.video) { e.preventDefault(); V.slide ? stopSlide() : startSlide(); }
     else if (e.key.toLowerCase() === 'f' && m) toggleFav([m.id]);
     else if (e.key.toLowerCase() === 'i') $('[data-va="info"]').click();
+    else if (e.key.toLowerCase() === 'p' && m0?.video && !e.ctrlKey) pipToggle();
     else if (/^[0-5]$/.test(e.key) && m) setRating([m.id], +e.key);
     else if (e.key === 'Delete' && m) viewerTrash();
     else if (e.key.toLowerCase() === 'r' && m && !m.video) rotate([m.id], e.shiftKey ? -90 : 90);
@@ -1381,7 +1416,7 @@ async function privShow() {
   if (await privAct({ action: 'show', pin })) toast('隠したフォルダを見せています（Ctrl+Shift+H でまた隠す）');
 }
 async function privHide() {
-  if (await privAct({ action: 'hide' })) { if (S.view === 'folder' && !S.all.some(x => x.folder.toLowerCase().startsWith(S.arg.toLowerCase()))) navigate('folders'); toast('隠したフォルダをまた隠しました'); }
+  if (await privAct({ action: 'hide' })) { pipDrop(); if (S.view === 'folder' && !S.all.some(x => x.folder.toLowerCase().startsWith(S.arg.toLowerCase()))) navigate('folders'); toast('隠したフォルダをまた隠しました'); }
 }
 function drawPriv() {
   const p = S.priv, box = $('#privBox');
@@ -1412,6 +1447,7 @@ window.addEventListener('blur', () => { if (S.priv?.shown && S.priv.auto?.blur) 
 // あわてて隠す（Esc をすばやく 2 回・Pause）：どの画面でも効く
 async function panic(minimize = true) {
   $$('video').forEach(v => { try { v.pause(); } catch { } });
+  pipDrop();
   if (!$('#viewer').hidden) { stopSlide(); $('#viewer').hidden = true; $('#vStage').innerHTML = ''; V.temp = false; }
   ['#ask', '#menu', '#dateDlg', '#exportDlg', '#importDlg', '#propDlg'].forEach(d => { const el = $(d); if (el) el.hidden = true; });
   if (!$('#settings').hidden) closeSettings();
