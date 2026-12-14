@@ -118,7 +118,7 @@ MFAIL = {'n': 0, 'until': 0}
 
 
 def m_unlocked(sid):
-    if not sid or not LAN.conf()['priv']:
+    if not sid or not LAN.conf()['priv'] or not priv_conf()['pin']:
         return False
     t = MSESS.get(sid)
     if not t or time.time() - t > MSESS_TTL:
@@ -647,6 +647,8 @@ class Handler(BaseHTTPRequestHandler):
             c['pin'] = _pin_hash(pin, c['salt']) if pin else ''
             if not pin:
                 c['hello'] = False
+                if LAN.conf()['priv']:
+                    LAN.set({'priv': False})
             lib.set_setting('private', c)
         else:
             raise ApiError(400, 'action が違います')
@@ -1209,13 +1211,15 @@ class LanView:
         if 'upload' in body:
             c['upload'] = bool(body['upload'])
         if 'priv' in body:
+            if body['priv'] and not priv_conf()['pin']:
+                raise ApiError(400, '先に暗証番号を決めてください（設定 →「隠すフォルダ」）')
             c['priv'] = bool(body['priv'])
+            if not c['priv']:
+                MSESS.clear()
         if 'edit' in body:   # スマホから ★・お気に入り・ラベルを変えられる
             c['edit'] = bool(body['edit'])
         if 'places' in body:   # 場所（市区町村の名前）もスマホに見せる。緯度・経度そのものは送らない
             c['places'] = bool(body['places'])
-            if not c['priv']:
-                MSESS.clear()
         if 'on' in body:
             c['on'] = bool(body['on'])
         if c['on'] and not c['host']:
@@ -1280,9 +1284,11 @@ class MobileHandler(Handler):
             b = self._body()   # 読み残すと、つなぎっぱなしの次の頼みが壊れる
         if path == '/m/unlock':
             pc = priv_conf()
-            if pc['pin'] and time.time() < MFAIL['until']:   # 暗証番号がなければ当てるものもないので待たせない
+            if not pc['pin']:   # 暗証番号なしでは開けない（PC で決めてもらう）
+                raise ApiError(403, 'PC の Kasane で暗証番号を決めてください')
+            if time.time() < MFAIL['until']:
                 raise ApiError(429, f"まちがいが続いたので、{int(MFAIL['until'] - time.time()) // 60 + 1} 分待ってください")
-            if pc['pin'] and not hmac.compare_digest(_pin_hash(str(b.get('pin') or ''), pc['salt']), pc['pin']):
+            if not hmac.compare_digest(_pin_hash(str(b.get('pin') or ''), pc['salt']), pc['pin']):
                 MFAIL['n'] += 1
                 if MFAIL['n'] >= 5:
                     MFAIL.update(n=0, until=time.time() + 300)
@@ -1453,7 +1459,7 @@ class MobileHandler(Handler):
             return self._json({'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'fav', 'mtime', 'rot', 'play', 'dir', 'sec',
                                           'rating', 'labels', 'pl', 'cap', 'name'], 'rows': rows, 'dirs': dirs,
                                'labels': labels, 'places': places,
-                               'upload': c['upload'], 'edit': bool(c.get('edit')), 'privok': bool(c['priv']), 'pin': bool(priv_conf()['pin']), 'unlocked': self.unlocked,
+                               'upload': c['upload'], 'edit': bool(c.get('edit')), 'privok': bool(c['priv'] and priv_conf()['pin']), 'pin': bool(priv_conf()['pin']), 'unlocked': self.unlocked,
                                'albums': [{'id': a['id'], 'name': a['name'], 'cover': a['cover'], 'items': a['items']} for a in albums],
                                'download': LAN.conf()['download'], 'ver': lib.version})
         m = re.fullmatch(r'/m/(thumb|preview|file)/(\d+)', path)

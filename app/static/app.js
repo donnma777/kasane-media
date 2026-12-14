@@ -1513,7 +1513,7 @@ $('#privBox').addEventListener('click', async e => {
     if (S.canPick) privAct({ action: 'add', path: '' });
     else { const v = await ask('隠すフォルダの場所', '足す', { placeholder: 'C:\\Users\\…' }); if (v) privAct({ action: 'add', path: v }); }
   } else if (a === 'pin') {
-    const v = await ask(S.priv.pin ? `新しい暗証番号（空にすると暗証番号なし${S.priv.hello ? '。Windows Hello も使わなくなります' : ''}）` : '暗証番号（4 文字以上。忘れると、隠したフォルダを見るには設定を消すしかありません）', '決める', { password: true });
+    const v = await ask(S.priv.pin ? `新しい暗証番号（空にすると暗証番号なし。${S.priv.hello ? 'Windows Hello と、' : ''}スマホで隠したものを開くのもできなくなります）` : '暗証番号（4 文字以上。忘れると、隠したフォルダを見るには設定を消すしかありません）', '決める', { password: true });
     if (v === null) return;
     if (v) { const v2 = await ask('もう一度', '決める', { password: true }); if (v2 === null) return; if (v2 !== v) { toast('暗証番号が合いません', true); return; } }
     if (await privAct({ action: 'pin', pin: v })) toast(v ? '暗証番号を決めました' : '暗証番号を消しました');
@@ -1806,7 +1806,19 @@ $('#lanDl').onchange = e => setLan({ download: e.target.checked });
 $('#lanUp').onchange = e => setLan({ upload: e.target.checked });
 $('#lanPlace').onchange = e => setLan({ places: e.target.checked });
 $('#lanEdit').onchange = e => setLan({ edit: e.target.checked });
-$('#lanPriv').onchange = e => setLan({ priv: e.target.checked });
+$('#lanPriv').onchange = async e => {
+  const on = e.target.checked;
+  if (on && !S.priv.pin) {   // 暗証番号がまだ：ここで決めてから（スマホで開くときに聞く）
+    e.target.checked = false;
+    const v = await ask('先に暗証番号を決めます（4 文字以上）。スマホで隠したものを開くときと、PC で「いまだけ見せる」ときに使います。', '次へ', { password: true });
+    if (!v) return;
+    const v2 = await ask('もう一度', '決める', { password: true }); if (v2 === null) return;
+    if (v2 !== v) { toast('暗証番号が合いません', true); return; }
+    if (!await privAct({ action: 'pin', pin: v })) return;
+    toast('暗証番号を決めました');
+  }
+  setLan({ priv: on });
+};
 $('#lanNew').onclick = async () => { if (await ask('QR コードを作り直しますか？（前の QR コードで開いていたスマホは見られなくなります）', '作り直す')) setLan({ new_token: true }); };
 
 // ---------- 読み込みの様子（裏で読み込んでいるあいだは、ときどき一覧を読み直す） ----------
