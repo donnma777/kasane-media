@@ -984,7 +984,10 @@ async function drawSettings() {
   const st = await api('/api/status');
   S.canPick = st.pick;
   $('#verText').textContent = ` ${st.version}`;
-  $('#folderList').innerHTML = st.folders.map(f => `<div><span>${esc(f)}</span><button class="ghost" data-frm="${esc(f)}">外す</button></div>`).join('') || '<p class="muted">まだありません。</p>';
+  const off = new Set((st.scan.offline || []).map(f => f.toLowerCase()));
+  $('#folderList').innerHTML = st.folders.map(f => `<div><span>${esc(f)}${off.has(f.toLowerCase()) ? ' <b class="err-text">見つかりません</b>' : ''}</span>
+    ${off.has(f.toLowerCase()) ? `<button class="ghost" data-freloc="${esc(f)}" title="ドライブの文字が変わった・別の PC に移したとき。★・ラベル・アルバムを引き継ぎます">場所を付け替える…</button>` : ''}<button class="ghost" data-frm="${esc(f)}">外す</button></div>`).join('') || '<p class="muted">まだありません。</p>';
+  if (st.folders.some(f => off.has(f.toLowerCase()))) $('#folderList').insertAdjacentHTML('beforeend', '<p class="muted small">見つからないフォルダの写真・動画は、★・ラベル・アルバムを消さずに残してあります（一覧には出しません）。外付けのドライブならつないでから「読み込み直す」、場所が変わったなら「場所を付け替える」。</p>');
   $('#folderPath').hidden = $('#btnAddPath').hidden = st.pick;
   drawLan(await api('/api/lan'));
   drawPriv();
@@ -1174,7 +1177,20 @@ $('#settings').onclick = e => { if (e.target.id === 'settings') closeSettings();
 $('#btnAddFolder').onclick = () => S.canPick ? addFolder() : $('#folderPath').focus();
 $('#btnAddPath').onclick = () => { const p = $('#folderPath').value.trim(); if (p) addFolder(p); };
 $('#folderPath').onkeydown = e => { if (e.key === 'Enter') $('#btnAddPath').click(); };
+async function relocateFolder(old) {
+  let nw = '';
+  if (!S.canPick) { nw = $('#folderPath').value.trim(); if (!nw) { toast('下の欄に新しい場所を入れてから押してください', true); $('#folderPath').focus(); return; } }
+  let r;
+  try { r = await api('/api/relocate', { old, new: nw, dry: true }); } catch (er) { toast(er.message, true); return; }
+  if (!r.ok) return;
+  const miss = r.count - r.found;
+  if (!await ask(`「${old}」を「${r.new}」に付け替えますか？\n${r.count.toLocaleString()}件のうち ${r.found.toLocaleString()}件が新しい場所で見つかりました。${miss ? `\n見つからない ${miss.toLocaleString()}件は、次に読み込んだときに一覧から外れます（★・ラベルも消えます）。` : ''}${r.merged ? `\n新しい場所でもう読み込んだ ${r.merged.toLocaleString()}件は、前の★・ラベル・アルバムのほうにまとめます。` : ''}`, '付け替える')) return;
+  try { r = await api('/api/relocate', { old, new: r.new }); toast(`付け替えました（${r.count.toLocaleString()}件）。読み込み直しています…`); $('#folderPath').value = ''; }
+  catch (er) { toast(er.message, true); }
+  drawSettings(); poll();
+}
 $('#folderList').onclick = async e => {
+  const rl = e.target.closest('[data-freloc]'); if (rl) { relocateFolder(rl.dataset.freloc); return; }
   const b = e.target.closest('[data-frm]'); if (!b) return;
   if (!await ask(`「${b.dataset.frm}」を読み込むフォルダから外しますか？（ファイルはそのまま。★やラベルも消えます）`, '外す')) return;
   await api('/api/folders/remove', { path: b.dataset.frm }); drawSettings(); poll();

@@ -18,6 +18,22 @@ COLS = {
 }
 
 
+def _swap_paths(v, old, new):
+    """設定の中の場所（文字）で、old そのもの・old の下を new に（入れ子の list・dict もたどる）"""
+    if isinstance(v, str):
+        n, o = os.path.normcase(v), os.path.normcase(old)
+        if n == o:
+            return new
+        if n.startswith(o + '\\'):
+            return new + v[len(old):]
+        return v
+    if isinstance(v, list):
+        return [_swap_paths(x, old, new) for x in v]
+    if isinstance(v, dict):
+        return {k: _swap_paths(x, old, new) for k, x in v.items()}
+    return v
+
+
 class Library:
     def __init__(self, path):
         self.path = path
@@ -87,6 +103,50 @@ class Library:
             self.conn.execute('DELETE FROM album_items WHERE media NOT IN (SELECT id FROM media)')
             self.conn.execute('COMMIT')
         self.version += 1
+
+    def set_missing(self, paths):
+        """見つからない（読み込むフォルダごとつながっていない）ものだけ missing=1。ほかは戻す"""
+        with self.lock:
+            self.conn.execute('BEGIN')
+            self.conn.execute('UPDATE media SET missing=0 WHERE missing=1')
+            self.conn.executemany('UPDATE media SET missing=1 WHERE path=?', [(p,) for p in paths])
+            self.conn.execute('COMMIT')
+        self.version += 1
+
+    def relocate(self, old, new, dry=False):
+        """場所を付け替える：old の下にあったものを new の下に（★・ラベル・アルバムはそのまま）。
+        new の下を先に読み込んで別の番号ができていたら、そちらを消して前の番号にまとめる（アルバムも前の番号へ）"""
+        old, new = os.path.normpath(old).rstrip('\\'), os.path.normpath(new).rstrip('\\')
+        pre = os.path.normcase(old + '\\')
+        with self.lock:
+            rows = [(r[0], r[1]) for r in self.conn.execute('SELECT id, path FROM media') if os.path.normcase(r[1]).startswith(pre)]
+            by_path = {os.path.normcase(r[1]): r[0] for r in self.conn.execute('SELECT id, path FROM media')}
+            moves = [(mid, new + p[len(old):]) for mid, p in rows]
+            found = sum(1 for _mid, np in moves if os.path.exists(np))
+            merged = [(mid, by_path[os.path.normcase(np)]) for mid, np in moves if os.path.normcase(np) in by_path]
+            res = {'count': len(moves), 'found': found, 'merged': len(merged)}
+            if dry or not moves:
+                return res
+            self.conn.execute('BEGIN')
+            try:
+                for mid, dup in merged:   # 新しく読み込んだほうを消して、前の番号にまとめる
+                    self.conn.execute('UPDATE OR IGNORE album_items SET media=? WHERE media=?', (mid, dup))
+                    self.conn.execute('DELETE FROM album_items WHERE media=?', (dup,))
+                    self.conn.execute('UPDATE albums SET cover=? WHERE cover=?', (mid, dup))
+                    self.conn.execute('DELETE FROM media WHERE id=?', (dup,))
+                for mid, np in moves:
+                    self.conn.execute('UPDATE media SET path=?, folder=?, missing=0 WHERE id=?', (np, os.path.dirname(np), mid))
+                for key, val in self.conn.execute('SELECT key, value FROM settings').fetchall():
+                    v = _swap_paths(json.loads(val), old, new)
+                    self.conn.execute('UPDATE settings SET value=? WHERE key=?', (json.dumps(v, ensure_ascii=False), key))
+                for key, dest in self.conn.execute('SELECT key, dest FROM imported').fetchall():
+                    self.conn.execute('UPDATE imported SET dest=? WHERE key=?', (_swap_paths(dest, old, new), key))
+                self.conn.execute('COMMIT')
+            except Exception:
+                self.conn.execute('ROLLBACK')
+                raise
+        self.version += 1
+        return res
 
     def get(self, mid):
         with self.lock:

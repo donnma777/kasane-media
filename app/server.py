@@ -824,6 +824,34 @@ class Handler(BaseHTTPRequestHandler):
             if hooks['focus']:
                 hooks['focus']()
             return self._json({'ok': True})
+        if path == '/api/relocate':   # 場所を付け替える（別の PC に移した・ドライブの文字が変わった）
+            old = str(b.get('old') or '').strip()
+            if not old or not any(os.path.normcase(old) == os.path.normcase(f) for f in lib.folders()):
+                raise ApiError(400, '付け替える前の場所は、読み込むフォルダから選んでください')
+            new = str(b.get('new') or '').strip()
+            if not new:
+                if not hooks['pick_folder']:
+                    raise ApiError(400, '新しい場所を入れてください')
+                new = hooks['pick_folder']() or ''
+                if not new:
+                    return self._json({'ok': False})
+            new = os.path.abspath(new)
+            if not os.path.isdir(new):
+                raise ApiError(400, '新しい場所のフォルダが見つかりません')
+            if os.path.normcase(new) == os.path.normcase(old):
+                raise ApiError(400, '前と同じ場所です')
+            if media.STATE.get('running'):
+                raise ApiError(409, 'いま読み込んでいるところです。終わってからもう一度押してください')
+            r = lib.relocate(old, new, dry=bool(b.get('dry')))
+            if not b.get('dry'):
+                fs, seen = [], set()
+                for f in lib.folders():   # 新しい場所をもう足していたら 1 つに
+                    if os.path.normcase(f) not in seen:
+                        seen.add(os.path.normcase(f))
+                        fs.append(f)
+                lib.set_setting('folders', fs)
+                start_scan()
+            return self._json({'ok': True, 'new': new, **r})
         if path == '/api/folders/add':
             p = (b.get('path') or '').strip()
             if not p:

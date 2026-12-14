@@ -151,8 +151,14 @@ def scan(lib, skip=(), on_done=None):
                 k = known.get(p)
                 if not k or k[1] != st.st_size or abs((k[2] or 0) - st.st_mtime) > 1:
                     todo.append((p, st))
-            # なくなったもの（読み込むフォルダを外したときも）
-            gone = [p for p in known if p not in seen]
+            # なくなったもの（読み込むフォルダを外したときも）。
+            # ただし読み込むフォルダそのものが見つからないとき（外付けをつないでいない・別の PC に移した）は消さない
+            # （★・ラベル・アルバムを残す。つなげば戻る。場所が変わったなら「場所を付け替える」）
+            offline = [os.path.normcase(os.path.join(f, '')) for f in folders if not os.path.isdir(f)]
+            STATE['offline'] = [f for f in folders if not os.path.isdir(f)]
+            away = [p for p in known if p not in seen and any(os.path.normcase(p).startswith(o) for o in offline)]
+            lib.set_missing(away)   # 一覧には出さない（つなげば戻る）
+            gone = [p for p in known if p not in seen and not any(os.path.normcase(p).startswith(o) for o in offline)]
             if gone:
                 lib.remove_paths(gone)
             STATE.update(phase='読み込んでいます', total=len(todo), removed=len(gone))
