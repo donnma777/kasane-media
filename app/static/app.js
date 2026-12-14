@@ -1436,8 +1436,8 @@ function drawPriv() {
       ${!locked ? `<button data-pa="pin" class="ghost">${p.pin ? '暗証番号を変える・消す' : '暗証番号を付ける'}</button>` : `<span class="muted">${p.hello ? 'Windows Hello・暗証番号あり' : '暗証番号あり'}</span>`}</div>
     ${locked ? '<p class="muted">🔒 ここの設定を変えるには、先に「いまだけ見せる」で確かめてください（また隠すまで変えられます）。</p>' : ''}
     <h4>Windows Hello</h4>
-    <label class="chk"><input type="checkbox" id="privHello"${p.hello ? ' checked' : ''}${locked || !p.pin ? ' disabled' : ''}> 見せるときに Windows Hello（顔・指紋・PC の PIN）で確かめる</label>
-    <p class="muted" id="privHelloNote">${!p.pin ? '先に暗証番号を決めると使えます（Windows Hello が使えないとき・うまくいかないときは暗証番号で開きます）。' : 'うまくいかないとき・やめたときは暗証番号で開きます。スマホは暗証番号のままです。'}</p>
+    <label class="chk"><input type="checkbox" id="privHello"${p.hello ? ' checked' : ''}${locked ? ' disabled' : ''}> 見せるときに Windows Hello（顔・指紋・PC の PIN）で確かめる</label>
+    <p class="muted" id="privHelloNote">${!p.pin ? 'オンにすると、先に暗証番号を決めます（Windows Hello がうまくいかないときと、スマホで隠したものを開くときに使います）。' : 'うまくいかないとき・やめたときは暗証番号で開きます。スマホは暗証番号のままです。'}</p>
     <h4>自動で隠す</h4>
     <div class="row"><span>さわらないまま</span><select id="privIdle">${[0, 1, 3, 5, 10, 15, 30, 60].map(n => `<option value="${n}">${n ? n + '分' : 'しない'}</option>`).join('')}</select><span>たったら隠す</span></div>
     <label class="chk"><input type="checkbox" id="privMin"${p.auto?.minimize ? ' checked' : ''}> 最小化したら隠す</label>
@@ -1445,14 +1445,28 @@ function drawPriv() {
     <p class="muted">あわてて隠す：<b>Esc をすばやく 2 回</b>（または Pause キー）で、開いている写真を閉じて、隠したフォルダを隠し、Kasane を最小化します。</p>`;
   $('#privIdle').value = String(p.auto?.idle ?? 10);
   if (locked) ['#privIdle', '#privMin', '#privBlur'].forEach(s => { $(s).disabled = true; });
-  const showAvail = a => { if (!a.available && p.pin && !p.hello) { $('#privHello').disabled = true; $('#privHelloNote').textContent = a.why; } };
+  const showAvail = a => { if (!a.available && !locked && !p.hello) { $('#privHello').disabled = true; $('#privHelloNote').textContent = a.why; } };
   if (helloAvail) showAvail(helloAvail);
   else api('/api/hello').then(a => { helloAvail = a; if (!$('#settings').hidden) showAvail(a); }).catch(() => { });
   $('#privHello').onchange = async e => {
     const on = e.target.checked;
+    e.target.checked = !on;
+    if (on && !S.priv.pin) {   // 暗証番号がまだ：ここで決めてから（決めると隠れるので、確かめてから元に戻す）
+      const v = await ask('先に暗証番号を決めます（4 文字以上）。Windows Hello がうまくいかないときと、スマホで隠したものを開くときに使います。', '次へ', { password: true });
+      if (!v) return;
+      const v2 = await ask('もう一度', '決める', { password: true }); if (v2 === null) return;
+      if (v2 !== v) { toast('暗証番号が合いません', true); return; }
+      const was = S.priv.shown;
+      if (!await privAct({ action: 'pin', pin: v })) return;
+      if (!was && !await privAct({ action: 'show', pin: v })) return;
+      toast('Windows Hello で確かめます…');
+      const okH = await privAct({ action: 'hello', on: true });
+      if (!was) await privAct({ action: 'hide' });
+      if (okH) toast('暗証番号を決めて、見せるときに Windows Hello で確かめるようにしました');
+      return;
+    }
     if (on) toast('Windows Hello で確かめます…');
     if (await privAct({ action: 'hello', on })) toast(on ? '見せるときに Windows Hello で確かめます' : 'Windows Hello を使うのをやめました');
-    else e.target.checked = !on;
   };
   const save = () => privAct({ action: 'auto', auto: { idle: +$('#privIdle').value, minimize: $('#privMin').checked, blur: $('#privBlur').checked } });
   $('#privIdle').onchange = $('#privMin').onchange = $('#privBlur').onchange = save;

@@ -86,9 +86,10 @@ def save_state(win):
 
 
 def on_ui_thread(win, fn):
+    if win.native is None:   # 窓がまだできていない（.NET もまだ読み込まれていない）
+        return
     from System import Action
-    if win.native is not None:
-        win.native.Invoke(Action(fn))
+    win.native.Invoke(Action(fn))
 
 
 def setup_window(win):
@@ -165,9 +166,8 @@ def clear_cache(win):
     """画面（WebView2）のキャッシュを消す（隠すフォルダに入れたとき、前に出したサムネイルが残らないように）"""
     try:
         from Microsoft.Web.WebView2.Core import CoreWebView2BrowsingDataKinds
-        from System import Action
-        core = win.native.browser.webview.CoreWebView2
-        win.native.Invoke(Action(lambda: core.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache)))
+        # CoreWebView2 は画面のスレッドでしかさわれない（取り出すところから画面のスレッドで）
+        on_ui_thread(win, lambda: win.native.browser.webview.CoreWebView2.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache))
     except Exception as e:
         print('キャッシュを消せませんでした:', e)
 
