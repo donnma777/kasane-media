@@ -319,3 +319,6 @@ button.tiny { padding: 1px 6px; font-size: 12px; }
 .set-body input[type=checkbox], .set-body input[type=radio] { width: auto; margin: 0; accent-color: var(--accent); }
 .set-body h4 { margin: 14px 0 4px; font-size: 13px; color: var(--muted); }
 .set-body .folder-list div { background: var(--bg2); }
+.priv-lock { margin: 14px 0; padding: 18px; border: 1px solid var(--line, #333); border-radius: 10px; }
+.priv-lock p { margin: 0 0 12px; }
+.priv-lock input[type=password] { flex: 0 0 14em; width: 14em; }

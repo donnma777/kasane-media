@@ -1526,9 +1526,33 @@ async function privHide() {
   if (await privAct({ action: 'hide' })) { pipDrop(); if (S.view === 'folder' && !S.all.some(x => x.folder.toLowerCase().startsWith(S.arg.toLowerCase()))) navigate('folders'); toast('隠したフォルダをまた隠しました'); }
 }
 let helloAvail = null;
+// 鍵がかかっているとき：暗証番号を入れる欄だけ（Windows Hello があればそのボタンも）。開けたら、いつもの設定が出る
+function drawPrivLock(p) {
+  const el = $('#privLock');
+  el.innerHTML = `<div class="priv-lock"><p>🔒 暗証番号を入れると、隠すフォルダの設定を開きます（隠したフォルダも見せる状態になります。また隠すまで）。</p>
+    <form class="row" id="privLockForm"><input type="password" id="privLockPin" placeholder="暗証番号" autocomplete="off"><button class="primary">開く</button>
+    ${p.hello ? '<button type="button" id="privLockHello">🔑 Windows Hello で開く</button>' : ''}</form></div>`;
+  const done = () => toast('開きました（隠したフォルダを見せています。Ctrl+Shift+H でまた隠す）');
+  $('#privLockForm').onsubmit = async e => {
+    e.preventDefault();
+    const pin = $('#privLockPin').value;
+    if (!pin) { $('#privLockPin').focus(); return; }
+    if (await privAct({ action: 'show', pin })) done();
+    else { const i = $('#privLockPin'); if (i) { i.value = ''; i.focus(); } }
+  };
+  if (p.hello) $('#privLockHello').onclick = async () => {
+    toast('Windows Hello で確かめます…');
+    if (await privAct({ action: 'show', hello: true })) done();
+  };
+  setTimeout(() => { const i = $('#privLockPin'); if (i && !$('#settings').hidden && !el.hidden) i.focus(); }, 0);
+}
 function drawPriv() {
   const p = S.priv, box = $('#privBox');
-  const locked = p.pin && !p.shown;   // 暗証番号（Windows Hello）があって、まだ確かめていない：見る・足すだけ
+  const locked = p.pin && !p.shown;   // 暗証番号（Windows Hello）があって、まだ確かめていない：暗証番号を聞くだけ（数・中身・設定は出さない）
+  $('#privLock').hidden = !locked; $('#privMain').hidden = !!locked;
+  $('#lanPriv').disabled = !!locked;   // スマホで開けるかどうかも、確かめてから
+  if (locked) { drawPrivLock(p); return; }
+  $('#privLock').innerHTML = '';
   const list = p.folders.map(f => `<div><span>${esc(f)}</span><button class="ghost" data-prm="${esc(f)}">外す</button></div>`).join('');
   box.innerHTML = `<p>${p.count ? `${p.count}個のフォルダを隠す設定です。いまは<b>${p.shown ? '見せています' : '隠しています'}</b>。` : 'まだありません。フォルダの一覧で右クリック →「このフォルダを隠す」か、下のボタンから足せます。'}</p>
     ${p.count && (p.shown || !p.pin) ? `<div class="folder-list">${list}</div>` : ''}
