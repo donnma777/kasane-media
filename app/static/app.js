@@ -974,10 +974,20 @@ $('#zoom').oninput = e => {
 };
 
 // ---------- 設定 ----------
-async function openSettings(addNow = false) {
+// 画面全体で開く。左の項目で切り替える（前に開いていた項目を覚える）
+function showSetTab(tab) {
+  if (!$(`#settings section[data-sec="${tab}"]`)) tab = 'lib';
+  $$('#setTabs button').forEach(b => b.classList.toggle('on', b.dataset.st === tab));
+  $$('#settings section').forEach(s => { s.hidden = s.dataset.sec !== tab; });
+  $('.set-main').scrollTop = 0;
+  localStorage.setItem('ks.setTab', tab);
+}
+$('#setTabs').onclick = e => { const b = e.target.closest('[data-st]'); if (b) showSetTab(b.dataset.st); };
+async function openSettings(addNow = false, tab = null) {
+  showSetTab(addNow === true ? 'lib' : tab || localStorage.getItem('ks.setTab') || 'lib');
   $('#settings').hidden = false;
   await drawSettings();
-  if (addNow && S.canPick) addFolder();
+  if (addNow === true && S.canPick) addFolder();
 }
 function closeSettings() { $('#settings').hidden = true; }
 async function drawSettings() {
@@ -1173,7 +1183,6 @@ async function addFolder(path = '') {
 }
 $('#btnSettings').onclick = () => openSettings();
 $('#btnSetClose').onclick = closeSettings;
-$('#settings').onclick = e => { if (e.target.id === 'settings') closeSettings(); };
 $('#btnAddFolder').onclick = () => S.canPick ? addFolder() : $('#folderPath').focus();
 $('#btnAddPath').onclick = () => { const p = $('#folderPath').value.trim(); if (p) addFolder(p); };
 $('#folderPath').onkeydown = e => { if (e.key === 'Enter') $('#btnAddPath').click(); };

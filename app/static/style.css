@@ -287,3 +287,23 @@ button.tiny { padding: 1px 6px; font-size: 12px; }
 /* エクスプローラーから開いた、ライブラリの外のファイル：★・回転などは出さない */
 .viewer.outside #vStars, .viewer.outside #vFav, .viewer.outside [data-va="rotate"], .viewer.outside [data-va="cut"], .viewer.outside [data-va="more"] { display: none !important; }
 .v-out { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #7c8cff33; color: #c9d0ff; margin-left: 6px; }
+
+/* 設定：画面全体（左に項目、右に中身） */
+.setpage { position: fixed; inset: 0; z-index: 70; background: var(--bg); display: flex; }
+.set-side { width: 210px; flex: none; background: var(--bg2); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 8px 10px; }
+.set-side h2 { margin: 4px 10px 14px; font-size: 18px; }
+#setTabs { display: flex; flex-direction: column; gap: 2px; }
+#setTabs button { text-align: left; background: transparent; padding: 8px 12px; }
+#setTabs button:hover { background: var(--bg3); }
+#setTabs button.on { background: var(--sel); color: #fff; }
+.set-close { margin-top: auto; text-align: left; }
+.set-main { flex: 1; overflow-y: auto; }
+.set-body { max-width: 860px; margin: 0 auto; padding: 18px 32px 60px; }
+.set-body h3 { margin: 22px 0 6px; font-size: 15px; }
+.set-body section > h3:first-child { margin-top: 6px; }
+.set-body input:not([type]), .set-body input[type=text], .set-body input[type=password] { width: 100%; margin: 6px 0; }
+.set-body .row input { width: auto; flex: 1; margin: 0; }
+@media (max-width: 700px) { .set-side { width: 150px; } .set-body { padding: 14px 16px 40px; } }
+.set-body input[type=checkbox], .set-body input[type=radio] { width: auto; margin: 0; accent-color: var(--accent); }
+.set-body h4 { margin: 14px 0 4px; font-size: 13px; color: var(--muted); }
+.set-body .folder-list div { background: var(--bg2); }
