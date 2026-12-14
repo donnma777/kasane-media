@@ -846,7 +846,7 @@ async function pipToggle() {
   const v = $('#vStage video'); if (!v || !PIP) return;
   try {
     if (document.pictureInPictureElement === v) await document.exitPictureInPicture();
-    else { await v.requestPictureInPicture(); if (v.paused) v.play().catch(() => { }); }
+    else { await v.requestPictureInPicture(); if (v.paused) v.play().catch(() => { }); closeViewer(); }   // 小窓にしたら一覧へ戻る
   } catch (e) { toast('小窓にできませんでした：' + e.message, true); }
 }
 function pipDrop() {   // 隠すときなど：小窓をすぐ閉じる

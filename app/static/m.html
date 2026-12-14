@@ -498,10 +498,12 @@ document.addEventListener('webkitpresentationmodechanged', e => { if (e.target.w
 $('#vPip').onclick = async () => {
   const v = $('#vStage video'); if (!v) return;
   try {
-    if (pipEl() === v) { if (document.pictureInPictureElement) await document.exitPictureInPicture(); else v.webkitSetPresentationMode('inline'); }
-    else if (v.requestPictureInPicture && document.pictureInPictureEnabled) await v.requestPictureInPicture();
+    if (pipEl() === v) { if (document.pictureInPictureElement) await document.exitPictureInPicture(); else v.webkitSetPresentationMode('inline'); return; }
+    if (v.requestPictureInPicture && document.pictureInPictureEnabled) await v.requestPictureInPicture();
     else v.webkitSetPresentationMode('picture-in-picture');
     if (v.paused) v.play().catch(() => {});
+    for (let k = 0; k < 20 && pipEl() !== v; k++) await new Promise(r => setTimeout(r, 50));   // iPhone は少し遅れて小窓になる
+    if (pipEl() === v) closeViewer();   // 小窓にしたら一覧へ戻る
   } catch (e) { toast('小窓にできませんでした'); }
 };
 function pane(m) {
