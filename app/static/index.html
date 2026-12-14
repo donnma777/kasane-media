@@ -151,6 +151,8 @@
       <label class="chk"><input type="checkbox" id="lanEdit"> スマホから ★・お気に入り・ラベルを変えられるようにする（PC の Kasane にそのまま入ります。家族に渡すときはオフのままに）</label>
       <label class="chk"><input type="checkbox" id="lanUp"> スマホから写真・動画を送れるようにする（取り込み先のフォルダに、撮った日ごとに入ります）</label>
       <div class="lan-qr"><canvas id="lanQr" width="180" height="180"></canvas><div><p id="lanUrl" class="mono"></p><p id="lanErr" class="err-text"></p>
+        <div class="row" id="lanUrlActs" hidden><button id="lanCopy">URL をコピー</button><button id="lanOpen">PC のブラウザで開く</button></div>
+        <p class="muted small" id="lanUrlNote" hidden>この URL を知っている人は、家のネットからスマホで見る画面を開けます。人に送るときは気をつけてください（送ってしまったら「QR コードを作り直す」で使えなくできます）。</p>
         <button id="lanNew" class="ghost">QR コードを作り直す（前の QR は使えなくなる）</button></div></div>
     </div>
   </section>

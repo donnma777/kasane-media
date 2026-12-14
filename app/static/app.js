@@ -1977,12 +1977,29 @@ function drawLan(st) {
   $('#lanEdit').checked = !!st.edit;
   $('#lanPriv').checked = st.priv;
   $('#lanUrl').textContent = st.running ? st.url : '';
+  $('#lanUrlActs').hidden = $('#lanUrlNote').hidden = !(st.running && st.url);
   $('#lanErr').textContent = st.error || '';
   const cv = $('#lanQr'), g = cv.getContext('2d');
   g.clearRect(0, 0, cv.width, cv.height);
   cv.hidden = !(st.running && st.url);
   if (st.running && st.url) { try { QrCore.draw(g, QrCore.encode(st.url, 'M'), { margin: 2, fg: '#000000', bg: '#ffffff' }, cv.width); } catch (e) { console.error(e); } }
 }
+async function copyText(t) {   // WebView2 で clipboard が使えないときは、選んでコピー
+  try { await navigator.clipboard.writeText(t); return true; } catch { }
+  const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch { }
+  ta.remove(); return ok;
+}
+$('#lanCopy').onclick = async () => {
+  const t = $('#lanUrl').textContent;
+  if (t && await copyText(t)) { toast('URL をコピーしました'); return; }
+  const r = document.createRange(); r.selectNodeContents($('#lanUrl')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);   // 選んでおくので Ctrl+C で
+  toast('コピーできませんでした。URL を選んだので Ctrl+C でコピーしてください', true);
+};
+$('#lanOpen').onclick = async () => {
+  try { await api('/api/lan/open', {}); toast('PC のブラウザで開きました'); } catch (e) { toast(e.message, true); }
+};
 async function setLan(body) { try { drawLan(await api('/api/lan', body)); } catch (e) { toast(e.message, true); } }
 $('#lanOn').onchange = e => setLan({ on: e.target.checked });
 $('#lanHost').onchange = e => setLan({ host: e.target.value });

@@ -41,6 +41,7 @@ THUMBS = os.path.join(DATA, 'thumbs')
 HOST = '127.0.0.1'
 PORT = portconf.read()
 URL = f'http://{HOST}:{PORT}/'
+OPENED = []   # 確かめ用（KASANE_OPEN_FAKE）：ブラウザで開いたことにした URL
 ALLOWED_HOSTS = {f'{HOST}:{PORT}', f'localhost:{PORT}'}
 VIDEO_TYPES = {'mp4': 'video/mp4', 'm4v': 'video/mp4', 'mov': 'video/quicktime', 'webm': 'video/webm', 'mkv': 'video/x-matroska',
                'avi': 'video/x-msvideo', 'wmv': 'video/x-ms-wmv', '3gp': 'video/3gpp', 'mts': 'video/mp2t', 'm2ts': 'video/mp2t',
@@ -1153,6 +1154,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'ok': True})
         if path == '/api/lan':
             return self._json(LAN.set(b))
+        if path == '/api/lan/open':   # スマホで見る画面を PC のブラウザで開く（開くのは今の URL だけ。ほかの URL は受け取らない）
+            st = LAN.status()
+            if not (st['running'] and st['url']):
+                raise ApiError(400, '「スマホで見る」がオンになっていません')
+            if os.environ.get('KASANE_OPEN_FAKE'):   # 確かめ用：本物のブラウザは開かない
+                OPENED.append(st['url']); print('OPEN_FAKE', st['url'], flush=True)
+            else:
+                webbrowser.open(st['url'])
+            return self._json({'ok': True})
         raise ApiError(404, 'not found')
 
 
