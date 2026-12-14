@@ -250,6 +250,14 @@ button.tiny { padding: 1px 6px; font-size: 12px; }
 .cell .hov-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: #0006; pointer-events: none; }
 .cell .hov-bar i { display: block; height: 100%; width: 0; background: var(--accent); }
 /* 切り出し */
+.v-ctl { display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: var(--bg2); border-top: 1px solid var(--line); z-index: 4; }
+.v-ctl button { min-width: 38px; }
+.v-ctl #vcLoop:not(.on) { opacity: .45; }
+.v-ctl #vcLoop.on { background: var(--accent); color: #fff; }
+.v-ctl #vcTime { min-width: 104px; text-align: center; font-variant-numeric: tabular-nums; font-size: 13px; }
+.v-ctl #vcSeek { flex: 1; min-width: 120px; accent-color: var(--accent); }
+.v-ctl #vcVol { width: 90px; accent-color: var(--accent); }
+.v-stage video { cursor: pointer; }
 .v-cut { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: var(--bg2); border-top: 1px solid var(--line); z-index: 4; }
 .v-cut b { font-variant-numeric: tabular-nums; min-width: 56px; text-align: center; }
 .v-cut button { white-space: nowrap; }

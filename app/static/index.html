@@ -87,6 +87,16 @@
     <button data-va="more" title="ほかの操作">⋯</button>
   </div>
   <div class="v-stage" id="vStage"></div>
+  <div class="v-ctl" id="vCtl" hidden>
+    <button id="vcPlay" title="流す・止める（スペース）">▶</button>
+    <span id="vcTime" class="mono">0:00 / 0:00</span>
+    <input type="range" id="vcSeek" min="0" max="1000" value="0" title="好きなところへ（Shift+← → で 5 秒）">
+    <button id="vcLoop" title="くり返す（L）">🔁</button>
+    <button id="vcRate" title="速さ">1×</button>
+    <button id="vcMute" title="音を消す（M）">🔊</button>
+    <input type="range" id="vcVol" min="0" max="100" value="100" title="音の大きさ">
+    <button id="vcFull" title="全画面（ダブルクリックでも）">⛶</button>
+  </div>
   <div class="v-cut" id="vCut" hidden>
     <button data-cut="start" title="いまのところを始めに（[）">⇤ ここから</button><b id="cutStart">0:00.0</b>
     <div class="cut-bar" id="cutBar"><i id="cutRange"></i><u id="cutNow"></u></div>

@@ -63,6 +63,8 @@ body.nav #nav { transform: none; }
 .vbar.top { top: 0; padding-top: calc(10px + env(safe-area-inset-top)); background: linear-gradient(#000b, #0000); }
 .vbar.bot { bottom: 0; padding-bottom: calc(14px + env(safe-area-inset-bottom)); background: linear-gradient(#0000, #000b); justify-content: center; }
 .vbar button { background: #0007; }
+#vLoop:not(.on) { opacity: .5; }
+#vLoop.on { background: var(--accent); color: #fff; }
 .vbar .info { flex: 1; min-width: 0; font-size: 13px; color: #ddd; }
 #viewer.bare .vbar { opacity: 0; pointer-events: none; }
 .vbar { transition: opacity .2s; }
@@ -143,7 +145,7 @@ body.only header { box-shadow: inset 0 -2px 0 #ff6b8a88; }
 <div id="viewer" hidden>
   <div class="vbar top"><button id="vClose">✕</button><div class="info" id="vInfo"></div></div>
   <div id="vStage"></div>
-  <div class="vbar bot"><div class="vedit" id="vEdit" hidden></div><button id="vPip" hidden>⧉ 小窓</button><a id="vSave" download hidden><button>保存</button></a></div>
+  <div class="vbar bot"><div class="vedit" id="vEdit" hidden></div><button id="vLoop" hidden>🔁</button><button id="vPip" hidden>⧉ 小窓</button><a id="vSave" download hidden><button>保存</button></a></div>
 <div id="pipHold" hidden></div>
 </div>
 <script>
@@ -475,6 +477,14 @@ $('#upFile').onchange = async e => {
 
 // 大きく見る：左右にスワイプで前後、タップで操作を出す・隠す
 function openViewer(i) { S.i = i; $('#viewer').hidden = false; document.body.style.overflow = 'hidden'; paint(); }
+// くり返し流す（覚えておく）
+const LOOP = { on: localStorage.getItem('kasane.loop') === '1' };
+$('#vLoop').onclick = () => {
+  LOOP.on = !LOOP.on; localStorage.setItem('kasane.loop', LOOP.on ? '1' : '0');
+  const v = $('#vStage video'); if (v) v.loop = LOOP.on;
+  $('#vLoop').classList.toggle('on', LOOP.on);
+  toast(LOOP.on ? 'くり返し流します' : 'くり返しをやめました');
+};
 function closeViewer() { $('#viewer').hidden = true; document.body.style.overflow = ''; pipKeep(); $('#vStage').innerHTML = ''; }
 // 小窓（ピクチャインピクチャ）：小窓の動画は、ほかへ移っても・閉じても流れ続ける。隠したものは閉じるときに小窓も閉じる
 const pipOk = v => !!v && (document.pictureInPictureEnabled || (v.webkitSupportsPresentationMode && v.webkitSupportsPresentationMode('picture-in-picture')));
@@ -519,6 +529,10 @@ function paint() {
   $('#vStage').innerHTML = `<div class="pane">${held ? '' : pane(m)}</div>`;
   if (held) $('#vStage .pane').append(held);
   $('#vPip').hidden = !pipOk($('#vStage video'));
+  const lv = $('#vStage video');
+  $('#vLoop').hidden = !lv;
+  if (lv) lv.loop = LOOP.on;
+  $('#vLoop').classList.toggle('on', LOOP.on);
   const img = $('#vStage img[data-big]');
   if (img) { const big = new Image(); big.onload = () => { if (S.list[S.i] === m) img.src = big.src; }; big.src = img.dataset.big; }
   const tags = [...m.labels.map(l => `<span>🏷 ${esc(l)}</span>`), m.place ? `<span>📍 ${esc(m.place)}</span>` : ''].join('');

@@ -755,7 +755,7 @@ async function showItem() {
     pipKeep();
     if (d.playable) pipDrop();   // ほかの動画を開いたら、小窓の動画は止めて閉じる（2 つ同時に流さない）
     st.innerHTML = d.playable
-      ? `<video src="/file/${m.id}" data-id="${m.id}" controls autoplay poster="${tu(m)}"></video>`
+      ? `<video src="/file/${m.id}" data-id="${m.id}" autoplay poster="${tu(m)}"></video>`
       : `<div class="noplay"><img src="${tu(m)}" alt=""><p>この形式（${esc(m.ext.toUpperCase())}）はこの画面では流せません。</p><button class="primary" data-va="open">ほかのアプリで開く</button></div>`;
     const vd = $('video', st);
     if (vd) vd.onended = () => { if (V.slide) next(1); };
@@ -768,6 +768,7 @@ async function showItem() {
     full.src = big;
     img.onload = fitImage;
   }
+  vcBind();
   if (V.info) drawInfo();
   // 次の写真を先に読んでおく
   const n = S.list[V.i + 1];
@@ -786,6 +787,7 @@ function drawViewerBar() {
   $('#vFav').classList.toggle('on', m.fav); $('#vFav').textContent = m.fav ? '♥' : '♡';
   $('#vStars').innerHTML = [1, 2, 3, 4, 5].map(n => `<span data-vstar="${n}" class="${n <= m.rating ? 'on' : ''}">★</span>`).join('');
   $('#vSlide').textContent = V.slide ? '❚❚ 止める' : '▶ スライドショー';
+  const sv = $('#vStage video'); if (sv) sv.loop = VC.loop && !V.slide;   // スライドショーのあいだはくり返さない（終わったら次へ）
   $('#viewer').classList.toggle('info-open', V.info);
   $('#vInfo').hidden = !V.info;
   if (V.info) drawInfo();
@@ -836,6 +838,86 @@ function next(d) {
   V.i = ni; showItem();
 }
 function startSlide() { V.slide = setInterval(() => { if (!S.list[V.i]?.video) next(1); }, 4000); drawViewerBar(); }
+// 動画の操作バー：いつも出しておく（シークバー・くり返し・速さ・音量・全画面）
+const VC = { loop: localStorage.getItem('ks.loop') === '1', rate: 1, vol: +(localStorage.getItem('ks.vol') ?? 1), muted: localStorage.getItem('ks.muted') === '1', seeking: false };
+const fmtS = t => { t = Math.max(0, Math.floor(t || 0)); const h = Math.floor(t / 3600), mi = Math.floor(t / 60) % 60, s = t % 60; return (h ? h + ':' + String(mi).padStart(2, '0') : mi) + ':' + String(s).padStart(2, '0'); };
+const vcVideo = () => $('#vStage video');
+function vcBind() {
+  const v = vcVideo();
+  $('#vCtl').hidden = !v;
+  if (!v) return;
+  v.controls = false;
+  v.loop = VC.loop && !V.slide;
+  v.playbackRate = VC.rate;
+  v.volume = Math.min(1, Math.max(0, VC.vol)); v.muted = VC.muted;
+  if (!v.dataset.vc) {
+    v.dataset.vc = '1';
+    ['timeupdate', 'play', 'pause', 'loadedmetadata', 'durationchange', 'volumechange', 'ratechange'].forEach(ev => v.addEventListener(ev, () => { if (v === vcVideo()) vcDraw(); }));
+    v.addEventListener('click', () => { if (v === vcVideo()) vcToggle(); });
+    v.addEventListener('dblclick', () => { if (v === vcVideo()) vcFull(); });
+  }
+  vcDraw();
+}
+function vcDraw() {
+  const v = vcVideo(); if (!v) return;
+  const d = isFinite(v.duration) ? v.duration : 0;
+  $('#vcPlay').textContent = v.paused ? '▶' : '❚❚';
+  $('#vcTime').textContent = `${fmtS(v.currentTime)} / ${fmtS(d)}`;
+  if (!VC.seeking) $('#vcSeek').value = d ? Math.round(v.currentTime / d * 1000) : 0;
+  $('#vcLoop').classList.toggle('on', VC.loop);
+  $('#vcRate').textContent = VC.rate + '×';
+  $('#vcMute').textContent = v.muted || !v.volume ? '🔇' : '🔊';
+  $('#vcVol').value = v.muted ? 0 : Math.round(v.volume * 100);
+}
+function vcToggle() { const v = vcVideo(); if (v) v.paused ? v.play().catch(() => { }) : v.pause(); }
+function vcSeekBy(s) { const v = vcVideo(); if (v) { v.currentTime = Math.max(0, Math.min((v.duration || 0) - 0.05, v.currentTime + s)); vcDraw(); } }
+function vcLoopToggle() {
+  VC.loop = !VC.loop; localStorage.setItem('ks.loop', VC.loop ? '1' : '0');
+  const v = vcVideo(); if (v) v.loop = VC.loop && !V.slide;
+  vcDraw(); toast(VC.loop ? 'くり返し流します' : 'くり返しをやめました');
+}
+function vcMuteToggle() {
+  const v = vcVideo(); if (!v) return;
+  if (v.muted || !v.volume) { v.muted = false; if (!v.volume) v.volume = 0.5; } else v.muted = true;
+  VC.muted = v.muted; VC.vol = v.volume; localStorage.setItem('ks.muted', VC.muted ? '1' : '0'); localStorage.setItem('ks.vol', String(VC.vol));
+}
+function vcFull() {
+  const v = vcVideo(); if (!v) return;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
+  else v.requestFullscreen().catch(e => toast('全画面にできませんでした：' + e.message, true));
+}
+document.addEventListener('fullscreenchange', () => { const v = vcVideo(); if (v) v.controls = document.fullscreenElement === v; });   // 全画面のあいだは標準の操作を出す
+$('#vcPlay').onclick = vcToggle;
+$('#vcLoop').onclick = vcLoopToggle;
+$('#vcMute').onclick = vcMuteToggle;
+$('#vcFull').onclick = vcFull;
+$('#vcRate').onclick = () => {
+  const rs = [1, 1.25, 1.5, 2, 0.5];
+  VC.rate = rs[(rs.indexOf(VC.rate) + 1) % rs.length];
+  const v = vcVideo(); if (v) v.playbackRate = VC.rate;
+  vcDraw();
+};
+$('#vcSeek').oninput = e => {
+  const v = vcVideo(); if (!v || !v.duration) return;
+  VC.seeking = true;
+  v.currentTime = e.target.value / 1000 * v.duration;
+  $('#vcTime').textContent = `${fmtS(v.currentTime)} / ${fmtS(v.duration)}`;
+};
+$('#vcSeek').onchange = () => { VC.seeking = false; vcDraw(); };
+$('#vcVol').oninput = e => {
+  const v = vcVideo(); if (!v) return;
+  v.volume = e.target.value / 100; v.muted = false;
+  VC.vol = v.volume; VC.muted = false; localStorage.setItem('ks.vol', String(VC.vol)); localStorage.setItem('ks.muted', '0');
+};
+// 小窓の中の ⏪ ⏩（10 秒）
+if ('mediaSession' in navigator) {
+  const pv = () => document.pictureInPictureElement || vcVideo();
+  try {
+    navigator.mediaSession.setActionHandler('seekbackward', () => { const v = pv(); if (v) v.currentTime = Math.max(0, v.currentTime - 10); });
+    navigator.mediaSession.setActionHandler('seekforward', () => { const v = pv(); if (v) v.currentTime = Math.min((v.duration || 0) - 0.05, v.currentTime + 10); });
+  } catch { }
+}
+
 // 小窓（ピクチャインピクチャ）：小窓で流している動画は、ほかの写真へ移っても・閉じても流れ続ける
 const PIP = !!document.pictureInPictureEnabled;
 function pipKeep() {   // ステージを入れ替える前に、小窓の動画だけ #pipHold へ逃がす
@@ -938,7 +1020,11 @@ document.addEventListener('keydown', e => {
   if (dlg) { if (e.key === 'Escape') $(dlg).hidden = true; return; }
   if (!$('#viewer').hidden) {
     const m0 = S.list[V.i], m = m0?.id >= 0 ? m0 : null;   // ライブラリの外のものは、★・回転などのキーを効かせない
-    if (e.key === 'Escape') { closeViewer(); render(!G.spacer); }
+    if (e.key === 'Escape') { if (document.fullscreenElement) return; closeViewer(); render(!G.spacer); }
+    else if (e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && vcVideo()) vcSeekBy(e.key === 'ArrowRight' ? 5 : -5);
+    else if (e.key === ' ' && vcVideo()) vcToggle();
+    else if (e.key.toLowerCase() === 'l' && vcVideo() && !e.ctrlKey) vcLoopToggle();
+    else if (e.key.toLowerCase() === 'm' && vcVideo() && !e.ctrlKey) vcMuteToggle();
     else if (e.key === 'ArrowRight') next(1);
     else if (e.key === 'ArrowLeft') next(-1);
     else if (e.key === ' ' && !m0?.video) { e.preventDefault(); V.slide ? stopSlide() : startSlide(); }
