@@ -68,6 +68,14 @@ body.nav #nav { transform: none; }
 .vbar .info { flex: 1; min-width: 0; font-size: 13px; color: #ddd; }
 #viewer.bare .vbar { opacity: 0; pointer-events: none; }
 .vbar { transition: opacity .2s; }
+/* PC（マウス）のとき：左右の ‹ › と、マウスを止めたらボタン・カーソルを隠す */
+.vnav { display: none; position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 56px; height: 96px; padding: 0; font-size: 44px; line-height: 1; background: #0006; color: #fff; border-radius: 10px; transition: opacity .2s; cursor: pointer; }
+.vnav:hover { background: #000a; }
+.vnav.l { left: 12px; } .vnav.r { right: 12px; }
+.vnav[disabled] { visibility: hidden; }
+@media (hover: hover) and (pointer: fine) { .vnav { display: block; } }
+#viewer.bare .vnav, #viewer.idle .vnav, #viewer.idle .vbar { opacity: 0; pointer-events: none; }
+#viewer.idle, #viewer.idle * { cursor: none; }
 .hb { padding: 4px 10px; font-size: 14px; }
 #tools { display: flex; gap: 4px; }
 .crumbs { padding: 10px 12px 2px; color: var(--muted); font-size: 13px; overflow-x: auto; white-space: nowrap; }
@@ -145,6 +153,7 @@ body.only header { box-shadow: inset 0 -2px 0 #ff6b8a88; }
 <div id="viewer" hidden>
   <div class="vbar top"><button id="vClose">✕</button><div class="info" id="vInfo"></div></div>
   <div id="vStage"></div>
+  <button id="vPrev" class="vnav l" aria-label="前へ" title="前へ（←）">‹</button><button id="vNext" class="vnav r" aria-label="次へ" title="次へ（→）">›</button>
   <div class="vbar bot"><div class="vedit" id="vEdit" hidden></div><button id="vLoop" hidden>🔁</button><button id="vPip" hidden>⧉ 小窓</button><a id="vSave" download hidden><button>保存</button></a></div>
 <div id="pipHold" hidden></div>
 </div>
@@ -476,7 +485,20 @@ $('#upFile').onchange = async e => {
 };
 
 // 大きく見る：左右にスワイプで前後、タップで操作を出す・隠す
-function openViewer(i) { S.i = i; $('#viewer').hidden = false; document.body.style.overflow = 'hidden'; paint(); }
+function openViewer(i) { S.i = i; $('#viewer').hidden = false; document.body.style.overflow = 'hidden'; paint(); wake(); }
+function go(d) { const ni = S.i + d; if (ni >= 0 && ni < S.list.length) { S.i = ni; paint(); } }
+$('#vPrev').onclick = () => go(-1);
+$('#vNext').onclick = () => go(1);
+// マウスを止めて少したったら、ボタン・カーソルを隠す（動かすとまた出る。ボタンの上にいるあいだは隠さない）。スマホ（さわる画面）はこれまでどおり
+const FINE = matchMedia('(hover: hover) and (pointer: fine)');
+let idleT = 0, overUi = false;
+function wake() {
+  $('#viewer').classList.remove('idle'); clearTimeout(idleT);
+  if (!FINE.matches || $('#viewer').hidden) return;
+  idleT = setTimeout(() => { if (!$('#viewer').hidden && !overUi) $('#viewer').classList.add('idle'); }, 2500);
+}
+$('#viewer').addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') return; overUi = !!e.target.closest('.vbar, .vnav'); wake(); });
+$('#viewer').addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') wake(); });
 // くり返し流す（覚えておく）
 const LOOP = { on: localStorage.getItem('kasane.loop') === '1' };
 $('#vLoop').onclick = () => {
@@ -485,7 +507,7 @@ $('#vLoop').onclick = () => {
   $('#vLoop').classList.toggle('on', LOOP.on);
   toast(LOOP.on ? 'くり返し流します' : 'くり返しをやめました');
 };
-function closeViewer() { $('#viewer').hidden = true; document.body.style.overflow = ''; pipKeep(); $('#vStage').innerHTML = ''; }
+function closeViewer() { clearTimeout(idleT); $('#viewer').classList.remove('idle'); $('#viewer').hidden = true; document.body.style.overflow = ''; pipKeep(); $('#vStage').innerHTML = ''; }
 // 小窓（ピクチャインピクチャ）：小窓の動画は、ほかへ移っても・閉じても流れ続ける。隠したものは閉じるときに小窓も閉じる
 const pipOk = v => !!v && (document.pictureInPictureEnabled || (v.webkitSupportsPresentationMode && v.webkitSupportsPresentationMode('picture-in-picture')));
 const pipEl = () => document.pictureInPictureElement || $$('video').find(v => v.webkitPresentationMode === 'picture-in-picture') || null;
@@ -529,6 +551,7 @@ function paint() {
   $('#vStage').innerHTML = `<div class="pane">${held ? '' : pane(m)}</div>`;
   if (held) $('#vStage .pane').append(held);
   $('#vPip').hidden = !pipOk($('#vStage video'));
+  $('#vPrev').disabled = S.i <= 0; $('#vNext').disabled = S.i >= S.list.length - 1;
   const lv = $('#vStage video');
   $('#vLoop').hidden = !lv;
   if (lv) lv.loop = LOOP.on;
