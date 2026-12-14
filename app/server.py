@@ -52,7 +52,7 @@ IMAGE_TYPES = {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'jfif': 'image/jpeg', 
 
 lib = Library(os.path.join(DATA, 'library.db'))
 # アプリ（app.py）から差し替える：フォルダを選ぶ、ウィンドウを前に出す
-hooks = {'pick_folder': None, 'focus': None, 'save_file': None, 'minimize': None, 'clear_cache': None}
+hooks = {'pick_folder': None, 'focus': None, 'save_file': None, 'minimize': None, 'clear_cache': None, 'fullscreen': None}
 
 
 class ApiError(Exception):
@@ -950,6 +950,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({'ok': True})
         if path == '/api/private':
             return self._json(self._private(b))
+        if path == '/api/window':   # 窓の全画面 {full: true・false・null（切り替え）}。アプリの窓がないとき（ブラウザ）は full: null で、画面のほうで全画面にする
+            if not hooks['fullscreen']:
+                return self._json({'full': None})
+            on = b.get('full')
+            return self._json({'full': hooks['fullscreen'](None if on is None else bool(on))})
         if path == '/api/smart':
             return self._json(smart_act(b))
         if path == '/api/agent/propose':

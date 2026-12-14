@@ -121,6 +121,10 @@ button.on .n { color: inherit; }
 .v-nav { position: absolute; top: 50%; transform: translateY(-50%); font-size: 34px; width: 54px; height: 84px; background: #0004; z-index: 2; opacity: .5; }
 .v-nav:hover { opacity: 1; background: #0008; }
 .v-nav.prev { left: 10px; }
+.viewer.full { background: #000; }
+.viewer .v-top, .viewer .v-nav, .viewer .v-ctl { transition: opacity .2s; }
+.viewer.full.idle .v-top, .viewer.full.idle .v-nav, .viewer.full.idle .v-ctl { opacity: 0; pointer-events: none; }
+.viewer.full.idle, .viewer.full.idle * { cursor: none !important; }
 .v-nav.next { right: 10px; }
 .viewer.info-open .v-nav.next { right: 330px; }
 .v-info { position: absolute; right: 0; top: 0; bottom: 0; width: 320px; background: var(--bg2); padding: 60px 16px 16px; overflow-y: auto; z-index: 2; }

@@ -75,7 +75,19 @@ def load_state():
         return {}
 
 
+def set_fullscreen(win, on):
+    """窓の全画面（枠なしで画面いっぱい）。on が None なら切り替え。今の状態を返す"""
+    cur = bool(getattr(win.native, 'is_fullscreen', False)) if win.native is not None else False
+    if on is None:
+        on = not cur
+    if bool(on) != cur:
+        win.toggle_fullscreen()
+    return bool(on)
+
+
 def save_state(win):
+    if win.native is not None and getattr(win.native, 'is_fullscreen', False):   # 全画面の大きさは覚えない
+        return
     try:
         st = {'width': win.width, 'height': win.height, 'x': win.x, 'y': win.y}
         if st['width'] > 300 and st['height'] > 200 and st['x'] > -10000:
@@ -202,7 +214,8 @@ def main():
     server.hooks['pick_folder'] = lambda: pick_folder(win)
     server.hooks['focus'] = lambda: focus(win)
     server.hooks['save_file'] = lambda filename: save_file(win, filename)
-    server.hooks['minimize'] = lambda: win.minimize()
+    server.hooks['minimize'] = lambda: (set_fullscreen(win, False), win.minimize())
+    server.hooks['fullscreen'] = lambda on: set_fullscreen(win, on)
     server.hooks['clear_cache'] = lambda: clear_cache(win)
     win.events.minimized += lambda: server.on_minimized()
     win.events.shown += lambda: setup_window(win)
