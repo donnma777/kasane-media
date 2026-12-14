@@ -97,6 +97,7 @@ def setup_window(win):
         from System.Drawing import Icon
         win.native.Icon = Icon(ICON)
         hwnd = ctypes.c_void_p(win.native.Handle.ToInt64())
+        server.HWND['h'] = hwnd.value   # Windows Hello の確認画面をこの窓の上に出す
         for attr, value in ((20, 1), (35, 0x00221B19)):   # 暗いタイトルバー・色（#191b22、BGR の順）
             v = ctypes.c_int(value)
             ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))

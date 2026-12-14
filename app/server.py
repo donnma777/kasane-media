@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlparse
 import dups
 import export
 import geo
+import hello
 import importer
 import media
 import portconf
@@ -83,6 +84,7 @@ def dims(m):
 # 隠しているあいだは、中の写真・動画を画面にもサムネイルにも出さない。見せている状態はアプリを開き直すと隠すに戻る。
 # スマホで見る画面には、見せているときも出さない。
 PRIV = {'shown': False}
+HWND = {'h': None}   # アプリの窓（Windows Hello の確認画面をその上に出す。app.py が入れる）
 
 
 AUTO = {'idle': 10, 'minimize': True, 'blur': False}   # 自動で隠す：さわらない分数（0 で切る）・最小化したら・ほかのアプリに切り替えたら
@@ -91,6 +93,7 @@ AUTO = {'idle': 10, 'minimize': True, 'blur': False}   # 自動で隠す：さ�
 def priv_conf():
     c = lib.get_setting('private') or {}
     return {'folders': c.get('folders') or [], 'pin': c.get('pin') or '', 'salt': c.get('salt') or '',
+            'hello': bool(c.get('hello')) and bool(c.get('pin')),   # Windows Hello は暗証番号の代わり（使えないときは暗証番号で）
             'auto': {**AUTO, **(c.get('auto') or {})}}
 
 
@@ -152,7 +155,7 @@ def _pin_hash(pin, salt):
 
 def priv_status():
     c = priv_conf()
-    return {'shown': PRIV['shown'], 'count': len(c['folders']), 'pin': bool(c['pin']), 'auto': c['auto'],
+    return {'shown': PRIV['shown'], 'count': len(c['folders']), 'pin': bool(c['pin']), 'hello': c['hello'], 'auto': c['auto'],
             'folders': c['folders'] if PRIV['shown'] or not c['pin'] else []}   # 暗証番号があるときは、見せるまで名前も出さない
 
 
@@ -560,7 +563,7 @@ class Handler(BaseHTTPRequestHandler):
         self._dispatch(True)
 
     def _private(self, b):
-        """隠すフォルダ：add（足す）・remove（外す）・show（いまだけ見せる）・hide（また隠す）・pin（暗証番号を決める・消す）"""
+        """隠すフォルダ：add（足す）・remove（外す）・show（いまだけ見せる）・hide（また隠す）・pin（暗証番号を決める・消す）・hello（Windows Hello を使う・やめる）"""
         a = b.get('action')
         c = priv_conf()
         locked = c['pin'] and not PRIV['shown']
@@ -588,6 +591,14 @@ class Handler(BaseHTTPRequestHandler):
             c['folders'] = [f for f in c['folders'] if f != b.get('path')]
             lib.set_setting('private', c)
             lib.bump()
+        elif a == 'show' and b.get('hello'):   # Windows Hello で確かめて見せる（だめなら画面のほうで暗証番号を聞く）
+            if not c['hello']:
+                raise ApiError(400, 'Windows Hello は使わない設定です')
+            ok, why = hello.verify('Kasane：隠したフォルダを見せます', HWND['h'])
+            if not ok:
+                raise ApiError(403, why or '確かめられませんでした')
+            PRIV['shown'] = True
+            lib.bump()
         elif a == 'show':
             if c['pin'] and not hmac.compare_digest(_pin_hash(b.get('pin') or '', c['salt']), c['pin']):
                 time.sleep(1)
@@ -604,7 +615,24 @@ class Handler(BaseHTTPRequestHandler):
                     hooks['minimize']()
                 except Exception as e:
                     print('最小化できませんでした:', e)
+        elif a == 'hello':
+            if locked:
+                raise ApiError(403, '先に「見せる」で確かめてください')
+            on = bool(b.get('on'))
+            if on:
+                if not c['pin']:
+                    raise ApiError(400, '先に暗証番号を決めてください（Windows Hello が使えないときに使います）')
+                can, why = hello.available()
+                if not can:
+                    raise ApiError(400, why)
+                ok, why = hello.verify('Kasane：隠すフォルダで Windows Hello を使います', HWND['h'])
+                if not ok:
+                    raise ApiError(403, why or '確かめられませんでした')
+            c['hello'] = on
+            lib.set_setting('private', c)
         elif a == 'auto':
+            if locked:
+                raise ApiError(403, '先に「見せる」で確かめてください')
             au = b.get('auto') or {}
             c['auto'] = {'idle': max(0, min(240, int(au.get('idle', c['auto']['idle']) or 0))),
                          'minimize': bool(au.get('minimize', c['auto']['minimize'])), 'blur': bool(au.get('blur', c['auto']['blur']))}
@@ -617,6 +645,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, '暗証番号は 4〜32 文字にしてください')
             c['salt'] = secrets.token_hex(16) if pin else ''
             c['pin'] = _pin_hash(pin, c['salt']) if pin else ''
+            if not pin:
+                c['hello'] = False
             lib.set_setting('private', c)
         else:
             raise ApiError(400, 'action が違います')
@@ -753,6 +783,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(LAN.status())
         if path == '/api/private':
             return self._json(priv_status())
+        if path == '/api/hello':   # Windows Hello が使えるか（確認画面は出さない）
+            can, why = hello.available()
+            return self._json({'available': can, 'why': why})
         if path == '/api/cut':
             return self._json({**videocut.STATE, 'available': videocut.available()})
         if path == '/api/proposals':

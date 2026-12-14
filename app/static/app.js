@@ -1411,27 +1411,49 @@ async function privAddFolder(p) {
 }
 async function privShow() {
   if (!S.priv.count) { toast('隠すフォルダはまだありません（フォルダの一覧で右クリック →「このフォルダを隠す」）'); return; }
-  let pin = '';
-  if (S.priv.pin) { pin = await ask('暗証番号', '見せる', { password: true }); if (pin === null) return; }
+  let pin = '', why = '';
+  if (S.priv.hello) {   // Windows Hello で確かめる。だめなとき・やめたときは暗証番号で
+    toast('Windows Hello で確かめます…');
+    try { S.priv = await api('/api/private', { action: 'show', hello: true }); }
+    catch (e) { why = e.message; }
+    if (S.priv.shown) { await loadMedia(); if (!$('#settings').hidden) drawPriv(); toast('隠したフォルダを見せています（Ctrl+Shift+H でまた隠す）'); return; }
+  }
+  if (S.priv.pin) { pin = await ask(why ? `${why}。暗証番号で開きます` : '暗証番号', '見せる', { password: true }); if (pin === null) return; }
   if (await privAct({ action: 'show', pin })) toast('隠したフォルダを見せています（Ctrl+Shift+H でまた隠す）');
 }
 async function privHide() {
   if (await privAct({ action: 'hide' })) { pipDrop(); if (S.view === 'folder' && !S.all.some(x => x.folder.toLowerCase().startsWith(S.arg.toLowerCase()))) navigate('folders'); toast('隠したフォルダをまた隠しました'); }
 }
+let helloAvail = null;
 function drawPriv() {
   const p = S.priv, box = $('#privBox');
+  const locked = p.pin && !p.shown;   // 暗証番号（Windows Hello）があって、まだ確かめていない：見る・足すだけ
   const list = p.folders.map(f => `<div><span>${esc(f)}</span><button class="ghost" data-prm="${esc(f)}">外す</button></div>`).join('');
   box.innerHTML = `<p>${p.count ? `${p.count}個のフォルダを隠す設定です。いまは<b>${p.shown ? '見せています' : '隠しています'}</b>。` : 'まだありません。フォルダの一覧で右クリック →「このフォルダを隠す」か、下のボタンから足せます。'}</p>
     ${p.count && (p.shown || !p.pin) ? `<div class="folder-list">${list}</div>` : ''}
-    <div class="row">${p.count ? (p.shown ? '<button data-pa="hide" class="primary">また隠す</button>' : '<button data-pa="show">いまだけ見せる</button>') + `<button data-pa="only">${S.privOnly ? '全部を出す' : '隠したフォルダだけ見る'}</button>` : ''}
+    <div class="row">${p.count ? (p.shown ? '<button data-pa="hide" class="primary">また隠す</button>' : `<button data-pa="show">${p.hello ? '🔑 いまだけ見せる（Windows Hello）' : 'いまだけ見せる'}</button>`) + `<button data-pa="only">${S.privOnly ? '全部を出す' : '隠したフォルダだけ見る'}</button>` : ''}
       <button data-pa="add" class="ghost">＋ 隠すフォルダを足す</button><span class="sp"></span>
-      ${!p.pin || p.shown ? `<button data-pa="pin" class="ghost">${p.pin ? '暗証番号を変える・消す' : '暗証番号を付ける'}</button>` : '<span class="muted">暗証番号あり</span>'}</div>
+      ${!locked ? `<button data-pa="pin" class="ghost">${p.pin ? '暗証番号を変える・消す' : '暗証番号を付ける'}</button>` : `<span class="muted">${p.hello ? 'Windows Hello・暗証番号あり' : '暗証番号あり'}</span>`}</div>
+    ${locked ? '<p class="muted">🔒 ここの設定を変えるには、先に「いまだけ見せる」で確かめてください（また隠すまで変えられます）。</p>' : ''}
+    <h4>Windows Hello</h4>
+    <label class="chk"><input type="checkbox" id="privHello"${p.hello ? ' checked' : ''}${locked || !p.pin ? ' disabled' : ''}> 見せるときに Windows Hello（顔・指紋・PC の PIN）で確かめる</label>
+    <p class="muted" id="privHelloNote">${!p.pin ? '先に暗証番号を決めると使えます（Windows Hello が使えないとき・うまくいかないときは暗証番号で開きます）。' : 'うまくいかないとき・やめたときは暗証番号で開きます。スマホは暗証番号のままです。'}</p>
     <h4>自動で隠す</h4>
     <div class="row"><span>さわらないまま</span><select id="privIdle">${[0, 1, 3, 5, 10, 15, 30, 60].map(n => `<option value="${n}">${n ? n + '分' : 'しない'}</option>`).join('')}</select><span>たったら隠す</span></div>
     <label class="chk"><input type="checkbox" id="privMin"${p.auto?.minimize ? ' checked' : ''}> 最小化したら隠す</label>
     <label class="chk"><input type="checkbox" id="privBlur"${p.auto?.blur ? ' checked' : ''}> ほかのアプリに切り替えたら隠す</label>
     <p class="muted">あわてて隠す：<b>Esc をすばやく 2 回</b>（または Pause キー）で、開いている写真を閉じて、隠したフォルダを隠し、Kasane を最小化します。</p>`;
   $('#privIdle').value = String(p.auto?.idle ?? 10);
+  if (locked) ['#privIdle', '#privMin', '#privBlur'].forEach(s => { $(s).disabled = true; });
+  const showAvail = a => { if (!a.available && p.pin && !p.hello) { $('#privHello').disabled = true; $('#privHelloNote').textContent = a.why; } };
+  if (helloAvail) showAvail(helloAvail);
+  else api('/api/hello').then(a => { helloAvail = a; if (!$('#settings').hidden) showAvail(a); }).catch(() => { });
+  $('#privHello').onchange = async e => {
+    const on = e.target.checked;
+    if (on) toast('Windows Hello で確かめます…');
+    if (await privAct({ action: 'hello', on })) toast(on ? '見せるときに Windows Hello で確かめます' : 'Windows Hello を使うのをやめました');
+    else e.target.checked = !on;
+  };
   const save = () => privAct({ action: 'auto', auto: { idle: +$('#privIdle').value, minimize: $('#privMin').checked, blur: $('#privBlur').checked } });
   $('#privIdle').onchange = $('#privMin').onchange = $('#privBlur').onchange = save;
 }
@@ -1477,7 +1499,7 @@ $('#privBox').addEventListener('click', async e => {
     if (S.canPick) privAct({ action: 'add', path: '' });
     else { const v = await ask('隠すフォルダの場所', '足す', { placeholder: 'C:\\Users\\…' }); if (v) privAct({ action: 'add', path: v }); }
   } else if (a === 'pin') {
-    const v = await ask(S.priv.pin ? '新しい暗証番号（空にすると暗証番号なし）' : '暗証番号（4 文字以上。忘れると、隠したフォルダを見るには設定を消すしかありません）', '決める', { password: true });
+    const v = await ask(S.priv.pin ? `新しい暗証番号（空にすると暗証番号なし${S.priv.hello ? '。Windows Hello も使わなくなります' : ''}）` : '暗証番号（4 文字以上。忘れると、隠したフォルダを見るには設定を消すしかありません）', '決める', { password: true });
     if (v === null) return;
     if (v) { const v2 = await ask('もう一度', '決める', { password: true }); if (v2 === null) return; if (v2 !== v) { toast('暗証番号が合いません', true); return; } }
     if (await privAct({ action: 'pin', pin: v })) toast(v ? '暗証番号を決めました' : '暗証番号を消しました');
