@@ -16,6 +16,7 @@
 - Python を入れる必要はない（ZIP の中に python.org のインストール不要版が入っている。`Kasane.exe` は python.org の署名つきの `pythonw.exe` の名前を変えたもので、スマートアプリコントロールがオンの PC でも開ける）
 - 必要なもの：Windows 10 / 11（64 ビット）。Edge WebView2 は Windows に入っている
 - 新しい版にするとき：Kasane を閉じて、新しい ZIP を同じ場所に上書きで展開する（`data` フォルダはそのまま残る）
+- 解説ページ：https://donnma.com/tool/kasane/
 
 ## まだ本物で確かめていないこと
 
