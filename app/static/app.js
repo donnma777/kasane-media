@@ -143,8 +143,8 @@ function makeFilter(q) {
 
 // ---------- 今の一覧 ----------
 const VIEW_NAMES = { timeline: 'タイムライン', photos: '写真', videos: '動画', fav: 'お気に入り', folders: 'フォルダ', dups: '同じファイル',
-  albums: 'アルバム', places: '場所', similar: '似た写真', hidden: '非表示中', captures: 'スクショ・録画' };
-const LIST_VIEWS = ['folders', 'dups', 'albums', 'places', 'similar', 'captures'];   // 写真を並べない画面
+  albums: 'アルバム', places: '場所', similar: '似た写真', hidden: '非表示中', captures: 'スクショ・録画', privs: '🔒 隠したフォルダ' };
+const LIST_VIEWS = ['folders', 'dups', 'albums', 'places', 'similar', 'captures', 'privs'];   // 写真を並べない画面
 const PARENT = { folder: 'folders', album: 'albums', place: 'places', smart: 'albums', game: 'captures' };
 const smartOf = id => S.smart.find(a => a.id === id);
 const gameName = g => g || 'その他（ゲーム名がわからないもの）';
@@ -187,6 +187,7 @@ function navigate(view, arg = null) {
   if (view !== S.view || arg !== S.arg) {
     S.prev = { view: S.view, arg: S.arg };
     S.view = view; S.arg = arg; S.sel.clear();
+    if (view === 'privs') S.privTrail = true; else if (view !== 'folder') S.privTrail = false;   // 隠したフォルダから入ったら、戻るでそこへ
     if (!SUB_VIEWS.includes(view)) localStorage.setItem('ks.view', view);
   }
   $('#content').scrollTop = 0;
@@ -234,6 +235,8 @@ function renderNav() {
   $('#nPhoto').textContent = S.all.filter(x => !x.video).length || '';
   $('#nVideo').textContent = S.all.filter(x => x.video).length || '';
   $('#nFav').textContent = S.all.filter(x => x.fav).length || '';
+  $('#navPriv').hidden = !(S.priv?.shown && S.priv.count);   // 隠しているあいだは入口ごと出さない
+  $('#nPriv').textContent = S.priv?.shown ? (S.all.filter(x => x.priv).length || '') : '';
   const cnt = {};
   for (const x of S.all) for (const l of x.labels) cnt[l] = (cnt[l] || 0) + 1;
   const names = Object.keys(cnt).sort((a, b) => a.localeCompare(b, 'ja'));
@@ -249,6 +252,7 @@ function render(rebuild = false) {
   const c = $('#content');
   if (S.view === 'album' && !albumOf(S.arg)) { S.view = 'albums'; S.arg = null; }
   if (S.view === 'smart' && !smartOf(S.arg)) { S.view = 'albums'; S.arg = null; }
+  if (S.view === 'privs' && !(S.priv?.shown && S.priv.count)) { S.view = 'timeline'; S.arg = null; }
   const title = S.view === 'label' ? `ラベル「${S.arg}」` : S.view === 'folder' ? S.arg.split('\\').pop()
     : S.view === 'album' ? albumOf(S.arg).name : S.view === 'place' || S.view === 'game' ? S.arg : S.view === 'smart' ? '⚡ ' + smartOf(S.arg).name : VIEW_NAMES[S.view];
   $('#viewTitle').textContent = title;
@@ -267,6 +271,7 @@ function render(rebuild = false) {
     G.spacer = null; updateSelbar(); return;
   }
   if (S.view === 'folders') { renderFolders(c); G.spacer = null; updateSelbar(); return; }
+  if (S.view === 'privs') { renderPrivs(c); G.spacer = null; updateSelbar(); return; }
   if (S.view === 'dups') { renderDups(c); G.spacer = null; updateSelbar(); return; }
   if (S.view === 'similar') { renderSimilar(c); G.spacer = null; updateSelbar(); return; }
   if (S.view === 'albums') { renderAlbums(c); G.spacer = null; updateSelbar(); return; }
@@ -672,6 +677,31 @@ function renderFolders(c) {
   c.innerHTML = `<div class="flist">${html || '<div class="empty"><p>見つかりませんでした。</p></div>'}</div>`;
 }
 $('#content').addEventListener('click', e => { const f = e.target.closest('[data-folder]'); if (f) navigate('folder', f.dataset.folder); });
+
+// ---------- 隠したフォルダ（見せているあいだだけ。隠すフォルダごとに、中の数と最後の 1 枚） ----------
+const inFolder = (x, f) => { const a = x.folder.toLowerCase(), p = f.toLowerCase(); return a === p || a.startsWith(p + '\\'); };
+const isPrivRoot = f => (S.priv?.folders || []).some(p => p.toLowerCase() === (f || '').toLowerCase());
+function renderPrivs(c) {
+  const fs = (S.priv.folders || []).slice().sort((a, b) => a.split('\\').pop().localeCompare(b.split('\\').pop(), 'ja', { numeric: true }));
+  const q = normStr(S.search);
+  const rows = fs.filter(f => !q || normStr(f).includes(q)).map(f => {
+    const xs = S.all.filter(x => inFolder(x, f));
+    const last = xs.reduce((a, x) => !a || x.taken > a.taken ? x : a, null);
+    return `<div class="frow" data-pfolder="${esc(f)}" title="${esc(f)}">${last ? `<img src="${tu(last)}" alt="">` : '<span class="fimg-none">📁</span>'}<div class="fm"><b>${esc(f.split('\\').pop() || f)}</b>
+      <small>${xs.length ? `${xs.length.toLocaleString()}件 · ${fmtDate(last.taken, false)}まで` : '写真・動画がありません（読み込むフォルダの外か、まだ読み込んでいないかもしれません）'} · ${esc(f)}</small></div></div>`;
+  }).join('');
+  const n = S.all.filter(x => x.priv).length;
+  $('#viewSub').textContent = `${fs.length}フォルダ · ${n.toLocaleString()}件`;
+  c.innerHTML = `<div class="flist"><div class="row privs-bar"><button data-privs="only">${S.privOnly ? '全部を出す' : '隠したものだけでタイムラインなどを見る'}<small> Ctrl+Shift+J</small></button>
+      <button data-privs="hide" class="ghost">また隠す<small> Ctrl+Shift+H</small></button></div>
+    ${rows || '<div class="empty"><p>見つかりませんでした。</p></div>'}</div>`;
+}
+$('#content').addEventListener('click', e => {
+  const f = e.target.closest('[data-pfolder]'); if (f) { navigate('folder', f.dataset.pfolder); return; }
+  const b = e.target.closest('[data-privs]'); if (!b) return;
+  if (b.dataset.privs === 'hide') privHide();
+  else { setPrivOnly(!S.privOnly); if (S.privOnly) navigate('timeline'); }
+});
 $('#content').addEventListener('contextmenu', e => {
   const f = e.target.closest('[data-folder]'); if (!f) return;
   e.preventDefault();
@@ -1090,7 +1120,7 @@ $('#labelNav').oncontextmenu = e => {
     { label: 'このラベルを消す…', fn: async () => { if (await ask(`ラベル「${name}」を全部の写真・動画から外しますか？（写真・動画はそのまま）`, '外す')) { await api('/api/labels', { delete: name }); if (S.view === 'label') S.view = 'timeline'; await loadMedia(); } } },
   ]);
 };
-$('#btnBack').onclick = () => S.view === 'folder' && folderParent(S.arg) ? navigate('folder', folderParent(S.arg)) : navigate(PARENT[S.view]
+$('#btnBack').onclick = () => S.view === 'folder' && isPrivRoot(S.arg) && S.priv.shown && S.privTrail ? navigate('privs') : S.view === 'folder' && folderParent(S.arg) ? navigate('folder', folderParent(S.arg)) : navigate(PARENT[S.view]
   || (S.prev?.view && !SUB_VIEWS.includes(S.prev.view) ? S.prev.view : 'timeline'));
 $('#albumNav').onclick = e => { const b = e.target.closest('[data-album]'); if (b) navigate('album', +b.dataset.album); const sm = e.target.closest('[data-smart]'); if (sm) navigate('smart', +sm.dataset.smart); };
 let searchT;
