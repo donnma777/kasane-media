@@ -193,7 +193,20 @@ function navigate(view, arg = null) {
   render(true);
 }
 
+// テレビ（DLNA）にも隠したもの・非表示を見せている時間：上に出しっぱなしにする
+let dlnaEnd = 0;
+function dlnaLeft() { return Math.max(0, Math.round((dlnaEnd - Date.now()) / 1000)); }
+function drawDlnaBadge() {
+  if (S.priv && 'dlna_left' in S.priv && S.priv._dlnaSeen !== S.priv) { dlnaEnd = Date.now() + S.priv.dlna_left * 1000; S.priv._dlnaSeen = S.priv; }
+  const left = dlnaLeft();
+  $('#dlnaBadge').hidden = !left;
+  if (left) $('#dlnaInfo').textContent = `📺 テレビに隠したものを見せています（あと ${Math.ceil(left / 60)} 分）`;
+}
+setInterval(() => { const was = !$('#dlnaBadge').hidden; drawDlnaBadge(); if (was && $('#dlnaBadge').hidden && !$('#settings').hidden) drawPriv(); }, 15000);
+$('#dlnaX').onclick = () => privAct({ action: 'dlna_close' }).then(ok => { if (ok) toast('テレビに見せるのをやめました'); });
+$('#dlnaInfo').onclick = () => openSettings(false, 'priv');
 function drawPrivBadge() {
+  drawDlnaBadge();
   const b = $('#privBadge');
   b.hidden = !(S.priv?.shown && S.priv.count);
   b.classList.toggle('only', !!S.privOnly);
@@ -1534,6 +1547,16 @@ function drawPriv() {
   $('#privIdle').value = String(p.auto?.idle ?? 10);
   if (locked) ['#privIdle', '#privMin', '#privBlur'].forEach(s => { $(s).disabled = true; });
   $('#lanPriv').disabled = locked;   // スマホで開けるかどうかも、確かめてから
+  drawDlnaBadge();
+  api('/api/lan').then(s => {
+    const box = $('#dlnaOpenBox'), left = dlnaLeft();
+    if (!s.dlna) { box.innerHTML = '<p class="muted">「スマホで見る」で「テレビ・ゲーム機などからも見られるようにする（DLNA）」をオンにすると使えます。</p>'; return; }
+    box.innerHTML = left
+      ? `<div class="row"><b>テレビに隠したもの・非表示を見せています（あと ${Math.ceil(left / 60)} 分）</b><button class="primary" data-dlna="close">やめる</button></div>`
+      : `<div class="row"><select id="dlnaMins"><option value="30">30 分</option><option value="60">1 時間</option><option value="120">2 時間</option></select>
+          <button data-dlna="open">テレビでもいまだけ見せる</button></div>`;
+    box.insertAdjacentHTML('beforeend', '<p class="muted">DLNA には暗証番号を聞くしくみがないので、ふだんは隠したもの・非表示にしたものを出しません。ここで決めた時間だけ、テレビなどにも出します（先に PC で確かめます）。見せているあいだは家のネットの機器ならどれでも見られます。時間が来たとき・「やめる」・あわてて隠す（Esc 2 回・Pause）・Kasane を閉じたときに、すぐ出さなくなります。</p>');
+  }).catch(() => { });
   api('/api/lan').then(s => { $('#lanPriv').checked = s.priv; }).catch(() => { });
   const showAvail = a => { if (!a.available && !locked && !p.hello) { $('#privHello').disabled = true; $('#privHelloNote').textContent = a.why; } };
   if (helloAvail) showAvail(helloAvail);
@@ -1610,6 +1633,18 @@ $('#privBox').addEventListener('click', async e => {
     if (v) { const v2 = await ask('もう一度', '決める', { password: true }); if (v2 === null) return; if (v2 !== v) { toast('暗証番号が合いません', true); return; } }
     if (await privAct({ action: 'pin', pin: v, old })) toast(v ? '暗証番号を決めました' : '暗証番号を消しました');
   }
+});
+$('#dlnaOpenBox').addEventListener('click', async e => {
+  const a = e.target.closest('[data-dlna]')?.dataset.dlna;
+  if (a === 'close') { if (await privAct({ action: 'dlna_close' })) toast('テレビに見せるのをやめました'); return; }
+  if (a !== 'open') return;
+  const mins = +$('#dlnaMins').value;
+  let pin = '';
+  if (!S.priv.shown && S.priv.pin) {   // 先に確かめる（隠すフォルダがあれば「いまだけ見せる」で。Windows Hello も使える）
+    if (S.priv.count) { await privShow(); if (!S.priv.shown) return; }
+    else { pin = await ask('暗証番号', '見せる', { password: true }); if (pin === null) return; }
+  }
+  if (await privAct({ action: 'dlna_open', minutes: mins, pin })) toast(`${mins >= 60 ? mins / 60 + ' 時間' : mins + ' 分'}、テレビにも隠したもの・非表示を見せます`);
 });
 $('#privOnly').onclick = () => setPrivOnly(!S.privOnly);
 $('#privX').onclick = () => privHide();

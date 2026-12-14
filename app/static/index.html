@@ -44,6 +44,7 @@
       <span class="sp"></span>
       <button id="propBtn" class="prop-btn" hidden title="Claude からの変更案を見る"></button>
       <span id="privBadge" class="priv-badge" hidden><button id="privOnly"></button><button id="privX" title="また隠す（Ctrl+Shift+H）">✕</button></span>
+      <span id="dlnaBadge" class="priv-badge tv" hidden><button id="dlnaInfo" title="設定 →「隠すフォルダ」"></button><button id="dlnaX" title="テレビに見せるのをやめる">✕</button></span>
       <input id="search" type="search" placeholder="探す（名前・2024-05・label:旅行・★4・動画 など）" autocomplete="off">
       <select id="groupBy" title="まとめ方"><option value="day">日ごと</option><option value="month">月ごと</option><option value="year">年ごと</option></select>
       <button id="btnSort" class="ghost" title="並び順">新しい順</button>
@@ -159,6 +160,8 @@
     <h4>スマホ</h4>
     <label class="chk"><input type="checkbox" id="lanPriv"> スマホでも隠したもの（隠すフォルダ・1 枚ずつ非表示にしたもの）を 🔒 で開けるようにする</label>
     <p class="muted">開くときは暗証番号を聞きます（まだなら、オンにするときに決めます）。10 分さわらないか、ほかのアプリに切り替えるとまた隠れます。「スマホで見る」がオンのときだけ使えます。</p>
+    <h4>テレビ（DLNA）</h4>
+    <div id="dlnaOpenBox"></div>
   </section>
   <section data-sec="link" hidden>
     <h3>Claude から操作</h3>

@@ -85,6 +85,7 @@ def dims(m):
 # 隠しているあいだは、中の写真・動画を画面にもサムネイルにも出さない。見せている状態はアプリを開き直すと隠すに戻る。
 # スマホで見る画面には、見せているときも出さない。
 PRIV = {'shown': False}
+DLNA_OPEN = {'until': 0.0}   # テレビ（DLNA）にも隠したもの・非表示を見せる時間（メモリだけ。アプリを閉じれば消える）
 HWND = {'h': None}   # アプリの窓（Windows Hello の確認画面をその上に出す。app.py が入れる）
 
 
@@ -162,9 +163,13 @@ def _pin_hash(pin, salt):
     return hashlib.pbkdf2_hmac('sha256', str(pin).encode('utf-8'), bytes.fromhex(salt), 200000).hex()
 
 
+def dlna_open():
+    return DLNA_OPEN['until'] > time.time()
+
+
 def priv_status():
     c = priv_conf()
-    return {'shown': PRIV['shown'], 'count': len(c['folders']), 'pin': bool(c['pin']), 'hello': c['hello'], 'auto': c['auto'],
+    return {'shown': PRIV['shown'], 'count': len(c['folders']), 'pin': bool(c['pin']), 'hello': c['hello'], 'auto': c['auto'], 'dlna_left': max(0, int(DLNA_OPEN['until'] - time.time())),
             'folders': c['folders'] if PRIV['shown'] or not c['pin'] else []}   # 暗証番号があるときは、見せるまで名前も出さない
 
 
@@ -619,11 +624,25 @@ class Handler(BaseHTTPRequestHandler):
         elif a == 'panic':   # あわてて隠す：隠して、最小化（スマホで開いているのも閉じる）
             priv_hide()
             MSESS.clear()
+            if b.get('minimize', True):   # 自分で押したとき（Esc 2 回・Pause）はテレビもやめる。さわらない・切り替えの自動では止めない
+                DLNA_OPEN['until'] = 0.0
             if b.get('minimize', True) and hooks['minimize']:
                 try:
                     hooks['minimize']()
                 except Exception as e:
                     print('最小化できませんでした:', e)
+        elif a == 'dlna_open':   # テレビ（DLNA）にも、決めた時間だけ隠したもの・非表示を見せる。PC で確かめてから
+            if c['pin'] and not PRIV['shown'] and not hmac.compare_digest(_pin_hash(str(b.get('pin') or ''), c['salt']), c['pin']):
+                time.sleep(1)
+                raise ApiError(403, '先に「いまだけ見せる」で確かめてください' if not b.get('pin') else '暗証番号が違います')
+            if not LAN.conf().get('dlna'):
+                raise ApiError(400, '先に「スマホで見る」で DLNA をオンにしてください')
+            mins = int(b.get('minutes') or 30)
+            if mins not in (30, 60, 120):
+                raise ApiError(400, '時間が違います')
+            DLNA_OPEN['until'] = time.time() + mins * 60
+        elif a == 'dlna_close':
+            DLNA_OPEN['until'] = 0.0
         elif a == 'hello':
             if locked:
                 raise ApiError(403, '先に「見せる」で確かめてください')
@@ -1349,9 +1368,10 @@ class MobileHandler(Handler):
     @staticmethod
     def _dlna_ix():
         c = LAN.conf()
-        dlna.SOURCE = lambda: (*LAN.shown(False), lib.folders())   # 隠したもの（隠すフォルダ・非表示）は入らない
+        op = dlna_open()
+        dlna.SOURCE = lambda: (*LAN.shown(op), lib.folders())   # 隠したもの（隠すフォルダ・非表示）は、PC で「テレビでもいまだけ見せる」にしたときだけ
         dlna.VIDEO_TYPES = VIDEO_TYPES
-        return dlna.index((lib.version, c['scope'], tuple(c['albums']), int(time.time() // 30)))   # ★・お気に入りの変化は 30 秒以内に
+        return dlna.index((lib.version, c['scope'], tuple(c['albums']), op, int(time.time() // 30)))   # ★・お気に入りの変化は 30 秒以内に
 
     def dlna_get(self, path):
         c = self._dlna_conf()
@@ -1370,7 +1390,7 @@ class MobileHandler(Handler):
         mid = int(m.group(2))
         d = lib.get(mid)
         # 出すのは一覧に入れたものだけ。そのうえで、いま隠したもの・非表示にしたものでないかを確かめ直す
-        if not d or mid not in self._dlna_ix()['items'] or d['hidden'] or is_priv(d):
+        if not d or mid not in self._dlna_ix()['items'] or (d['hidden'] or is_priv(d)) and not dlna_open():
             raise ApiError(404, 'not found')
         if m.group(1) == 'v':
             if d['kind'] != 'video':
@@ -1379,6 +1399,12 @@ class MobileHandler(Handler):
             return self._file(d['path'], VIDEO_TYPES.get(d['ext'], 'application/octet-stream'), 'no-store')
         if m.group(1) == 'p' and d['kind'] == 'video':
             raise ApiError(404, 'not found')
+        if is_priv(d):   # 隠すフォルダの中：作り置きもテレビのキャッシュにも残さない
+            b = thumbs.jpeg(d, 't' if m.group(1) == 't' else 'p')
+            if not b:
+                raise ApiError(404, 'not found')
+            self._dlna_media = dlna.TN if m.group(1) == 't' else dlna.IMG_FLAGS
+            return self._send(200, b, 'image/jpeg', {'Cache-Control': 'no-store'})
         p = thumbs.get(THUMBS, d, 't' if m.group(1) == 't' else 'p')   # 作り直した JPEG（位置の情報なし・回した向き）
         if not p:
             raise ApiError(404, 'not found')
