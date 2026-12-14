@@ -76,6 +76,7 @@ body.nav #nav { transform: none; }
 @media (hover: hover) and (pointer: fine) { .vnav { display: block; } }
 #viewer.bare .vnav, #viewer.idle .vnav, #viewer.idle .vbar { opacity: 0; pointer-events: none; }
 #viewer.idle, #viewer.idle * { cursor: none; }
+#vFull { flex: none; }
 .hb { padding: 4px 10px; font-size: 14px; }
 #tools { display: flex; gap: 4px; }
 .crumbs { padding: 10px 12px 2px; color: var(--muted); font-size: 13px; overflow-x: auto; white-space: nowrap; }
@@ -151,7 +152,7 @@ body.only header { box-shadow: inset 0 -2px 0 #ff6b8a88; }
 </nav>
 <main id="main"><p class="msg">読み込んでいます…</p></main>
 <div id="viewer" hidden>
-  <div class="vbar top"><button id="vClose">✕</button><div class="info" id="vInfo"></div></div>
+  <div class="vbar top"><button id="vClose">✕</button><div class="info" id="vInfo"></div><button id="vFull" hidden title="全画面（F）">⛶ 全画面</button></div>
   <div id="vStage"></div>
   <button id="vPrev" class="vnav l" aria-label="前へ" title="前へ（←）">‹</button><button id="vNext" class="vnav r" aria-label="次へ" title="次へ（→）">›</button>
   <div class="vbar bot"><div class="vedit" id="vEdit" hidden></div><button id="vLoop" hidden>🔁</button><button id="vPip" hidden>⧉ 小窓</button><a id="vSave" download hidden><button>保存</button></a></div>
@@ -486,6 +487,22 @@ $('#upFile').onchange = async e => {
 
 // 大きく見る：左右にスワイプで前後、タップで操作を出す・隠す
 function openViewer(i) { S.i = i; $('#viewer').hidden = false; document.body.style.overflow = 'hidden'; paint(); wake(); }
+// 全画面：大きく見ているあいだだけ（閉じたら戻す）。ボタン・F キー・ダブルクリックで切り替え
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+const fsOk = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+function fsExit() { if (!fsEl()) return; (document.exitFullscreen || document.webkitExitFullscreen).call(document)?.catch?.(() => {}); }
+function fsToggle() {
+  if (fsEl()) { fsExit(); return; }
+  const el = document.documentElement, rq = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!rq) return;
+  try { const r = rq.call(el); if (r && r.catch) r.catch(() => toast('全画面にできませんでした')); } catch { toast('全画面にできませんでした'); }
+}
+function fsDraw() { const on = !!fsEl(); $('#vFull').textContent = on ? '⛶ 戻す' : '⛶ 全画面'; $('#vFull').title = on ? '全画面をやめる（F・Esc）' : '全画面（F）'; }
+$('#vFull').hidden = !fsOk;
+$('#vFull').onclick = fsToggle;
+document.addEventListener('fullscreenchange', fsDraw);
+document.addEventListener('webkitfullscreenchange', fsDraw);
+$('#vStage').addEventListener('dblclick', e => { if (FINE.matches && fsOk && !e.target.closest('video')) fsToggle(); });
 function go(d) { const ni = S.i + d; if (ni >= 0 && ni < S.list.length) { S.i = ni; paint(); } }
 $('#vPrev').onclick = () => go(-1);
 $('#vNext').onclick = () => go(1);
@@ -507,7 +524,7 @@ $('#vLoop').onclick = () => {
   $('#vLoop').classList.toggle('on', LOOP.on);
   toast(LOOP.on ? 'くり返し流します' : 'くり返しをやめました');
 };
-function closeViewer() { clearTimeout(idleT); $('#viewer').classList.remove('idle'); $('#viewer').hidden = true; document.body.style.overflow = ''; pipKeep(); $('#vStage').innerHTML = ''; }
+function closeViewer() { fsExit(); clearTimeout(idleT); $('#viewer').classList.remove('idle'); $('#viewer').hidden = true; document.body.style.overflow = ''; pipKeep(); $('#vStage').innerHTML = ''; }
 // 小窓（ピクチャインピクチャ）：小窓の動画は、ほかへ移っても・閉じても流れ続ける。隠したものは閉じるときに小窓も閉じる
 const pipOk = v => !!v && (document.pictureInPictureEnabled || (v.webkitSupportsPresentationMode && v.webkitSupportsPresentationMode('picture-in-picture')));
 const pipEl = () => document.pictureInPictureElement || $$('video').find(v => v.webkitPresentationMode === 'picture-in-picture') || null;
@@ -591,7 +608,8 @@ document.addEventListener('keydown', e => {
   if ($('#viewer').hidden) return;
   if (e.key === 'ArrowRight' && S.i < S.list.length - 1) { S.i++; paint(); }
   else if (e.key === 'ArrowLeft' && S.i > 0) { S.i--; paint(); }
-  else if (e.key === 'Escape') closeViewer();
+  else if (e.key === 'Escape') { if (fsEl()) return; closeViewer(); }
+  else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey && fsOk && !e.target.closest('input, textarea')) fsToggle();
 });
 // ---------- スマホから ★・お気に入り・ラベルを変える（PC の設定でオンのときだけ。PC の Kasane にそのまま入る） ----------
 function toast(s) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = s; document.body.append(d); setTimeout(() => d.remove(), 2200); }
