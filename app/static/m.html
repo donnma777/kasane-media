@@ -58,6 +58,7 @@ body.nav #nav { transform: none; }
 #vStage { position: absolute; inset: 0; overflow: hidden; }
 #vStage .pane { position: absolute; inset: 0; display: grid; place-items: center; }
 #vStage img { max-width: 100%; max-height: 100%; user-select: none; -webkit-user-drag: none; }
+#vStage img[data-big] { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; object-fit: contain; }   /* 小さい絵も画面に合わせて広げる（元の写真に替わっても大きさが変わらない） */
 #vStage video { max-width: 100%; max-height: 100%; }
 .vbar { position: absolute; left: 0; right: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
 .vbar.top { top: 0; padding-top: calc(10px + env(safe-area-inset-top)); background: linear-gradient(#000b, #0000); }
@@ -557,7 +558,7 @@ $('#vPip').onclick = async () => {
 };
 function pane(m) {
   if (m.video) return m.play ? `<video src="${fu(m)}" data-id="${m.id}"${m.sec ? ' data-sec="1"' : ''} controls playsinline autoplay poster="${tu(m)}"></video>` : `<img src="${tu(m)}" alt=""><p>この動画はスマホでは流せません</p>`;
-  return `<img src="${tu(m)}" data-big="${pu(m)}" alt="">`;
+  return `<img src="${preReady(pu(m)) ? pu(m) : tu(m)}" data-big="${pu(m)}" alt="">`;
 }
 function paint() {
   const m = S.list[S.i];
@@ -574,7 +575,10 @@ function paint() {
   if (lv) lv.loop = LOOP.on;
   $('#vLoop').classList.toggle('on', LOOP.on);
   const img = $('#vStage img[data-big]');
-  if (img) { const big = new Image(); big.onload = () => { if (S.list[S.i] === m) img.src = big.src; }; big.src = img.dataset.big; }
+  if (img && img.getAttribute('src') !== img.dataset.big) {
+    const big = preload(img.dataset.big), swap = () => { if (S.list[S.i] === m && img.isConnected) img.src = big.src; };
+    big.decode ? big.decode().then(swap, () => { if (big.complete && big.naturalWidth) swap(); }) : (big.onload = swap);
+  }
   const tags = [...m.labels.map(l => `<span>🏷 ${esc(l)}</span>`), m.place ? `<span>📍 ${esc(m.place)}</span>` : ''].join('');
   $('#vInfo').innerHTML = `${fmt(m.taken)}${m.rating ? ` <span class="vstar">${'★'.repeat(m.rating)}</span>` : ''}${m.fav ? ' <span style="color:var(--fav)">♥</span>' : ''}<br>`
     + `<small>${esc(m.name)}　${S.i + 1} / ${S.list.length}</small>${tags ? `<div class="vtags">${tags}</div>` : ''}`;
@@ -584,9 +588,15 @@ function paint() {
   const canSave = m.video || S.download;
   $('#vSave').hidden = !canSave;
   if (canSave) $('#vSave').href = fu(m, true);
-  const n = S.list[S.i + 1];
-  if (n && !n.video) new Image().src = pu(n);
+  for (const d of [1, -1]) { const n = S.list[S.i + d]; if (n && !n.video) preload(pu(n)); }
 }
+const PRE = new Map();   // 先に読んだ写真（いくつかだけ）
+function preload(url) {
+  let im = PRE.get(url);
+  if (!im) { im = new Image(); im.src = url; PRE.set(url, im); if (im.decode) im.decode().catch(() => {}); while (PRE.size > 5) PRE.delete(PRE.keys().next().value); }
+  return im;
+}
+const preReady = url => { const im = PRE.get(url); return !!(im && im.complete && im.naturalWidth); };
 $('#vClose').onclick = closeViewer;
 let tx = null, ty = 0, moved = false;
 $('#vStage').addEventListener('touchstart', e => { if (e.touches.length !== 1) { tx = null; return; } tx = e.touches[0].clientX; ty = e.touches[0].clientY; moved = false; }, { passive: true });

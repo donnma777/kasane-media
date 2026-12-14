@@ -831,20 +831,35 @@ async function showItem() {
     const vd = $('video', st);
     if (vd) vd.onended = () => { if (V.slide) next(1); };
   } else {
-    const big = bigUrl(m);
-    st.innerHTML = `<img alt="" draggable="false" src="${tu(m)}">`;
+    // 先に読んでおいた写真ならそのまま出す。まだなら小さい絵を同じ大きさに広げて出しておき、読めたら差し替える（小さく出ないように）
+    const big = bigUrl(m), ready = preReady(big);
+    st.innerHTML = `<img alt="" draggable="false" src="${ready ? big : tu(m)}">`;
     const img = $('img', st);
-    const full = new Image();
-    full.onload = () => { if (S.list[V.i] === m) { img.src = full.src; fitImage(); } };
-    full.src = big;
+    fitImage();
     img.onload = fitImage;
+    if (!ready) {
+      const full = preload(big);
+      const swap = () => { if (S.list[V.i] === m && $('#vStage img') === img) { img.src = big; fitImage(); } };
+      full.decode ? full.decode().then(swap, () => { if (full.complete && full.naturalWidth) swap(); }) : (full.onload = swap);
+    }
   }
   vcBind();
   if (V.info) drawInfo();
-  // 次の写真を先に読んでおく
-  const n = S.list[V.i + 1];
-  if (n && !n.video) { const pre = new Image(); pre.src = bigUrl(n); }
+  // 次の写真（と前の写真）を先に読んでおく
+  for (const d of [1, -1, 2]) { const n = S.list[V.i + d]; if (n && !n.video) preload(bigUrl(n)); }
 }
+// 先に読んだ写真（いくつかだけ持っておく）
+const PRE = new Map();
+function preload(url) {
+  let im = PRE.get(url);
+  if (!im) {
+    im = new Image(); im.src = url; PRE.set(url, im);
+    if (im.decode) im.decode().catch(() => { });
+    while (PRE.size > 6) PRE.delete(PRE.keys().next().value);
+  }
+  return im;
+}
+const preReady = url => { const im = PRE.get(url); return !!(im && im.complete && im.naturalWidth); };
 function drawViewerBar() {
   const m = S.list[V.i]; if (!m) return;
   $('#vName').textContent = m.name;
@@ -866,8 +881,8 @@ function drawViewerBar() {
 // 写真の大きさ：はじめは画面に収める。ホイールで大きく（マウスの場所を中心に）、つかんで動かす、ダブルクリックで等倍と行き来
 function fitImage() {
   const img = $('#vStage img'), st = $('#vStage');
-  if (!img || !img.naturalWidth) return;
   const m = S.list[V.i];
+  if (!img || !(img.naturalWidth || m?.w && m?.h)) return;   // 大きさがわかっていれば、読み込む前から合わせておく
   const w = m.w || img.naturalWidth, h = m.h || img.naturalHeight;
   img.style.width = w + 'px'; img.style.height = h + 'px'; img.style.maxWidth = img.style.maxHeight = 'none';
   V.fit = Math.min(1, st.clientWidth / w, st.clientHeight / h);
@@ -1681,6 +1696,7 @@ window.addEventListener('blur', () => { if (S.priv?.shown && S.priv.auto?.blur) 
 async function panic(minimize = true) {
   $$('video').forEach(v => { try { v.pause(); } catch { } });
   pipDrop();
+  PRE.clear();   // 先に読んだ写真も持たない（隠したものが残らないように）
   if (V.full) viewerFull(false);
   if (!$('#viewer').hidden) { stopSlide(); $('#viewer').hidden = true; $('#vStage').innerHTML = ''; V.temp = false; }
   ['#ask', '#menu', '#dateDlg', '#exportDlg', '#importDlg', '#propDlg'].forEach(d => { const el = $(d); if (el) el.hidden = true; });
