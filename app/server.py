@@ -640,6 +640,9 @@ class Handler(BaseHTTPRequestHandler):
         elif a == 'pin':
             if locked:
                 raise ApiError(403, '先に「見せる」で暗証番号を入れてください')
+            if c['pin'] and not hmac.compare_digest(_pin_hash(str(b.get('old') or ''), c['salt']), c['pin']):   # 変える・消すのは、いまの暗証番号を知っている人だけ
+                time.sleep(1)
+                raise ApiError(403, 'いまの暗証番号が違います')
             pin = str(b.get('pin') or '').strip()
             if pin and not (4 <= len(pin) <= 32):
                 raise ApiError(400, '暗証番号は 4〜32 文字にしてください')
@@ -1213,6 +1216,8 @@ class LanView:
         if 'priv' in body:
             if body['priv'] and not priv_conf()['pin']:
                 raise ApiError(400, '先に暗証番号を決めてください（設定 →「隠すフォルダ」）')
+            if body['priv'] and not c['priv'] and not PRIV['shown']:   # オンにするのは、PC で確かめてから（オフはいつでも）
+                raise ApiError(403, '先に「いまだけ見せる」で確かめてください')
             c['priv'] = bool(body['priv'])
             if not c['priv']:
                 MSESS.clear()

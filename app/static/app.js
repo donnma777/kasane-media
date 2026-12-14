@@ -1445,6 +1445,8 @@ function drawPriv() {
     <p class="muted">あわてて隠す：<b>Esc をすばやく 2 回</b>（または Pause キー）で、開いている写真を閉じて、隠したフォルダを隠し、Kasane を最小化します。</p>`;
   $('#privIdle').value = String(p.auto?.idle ?? 10);
   if (locked) ['#privIdle', '#privMin', '#privBlur'].forEach(s => { $(s).disabled = true; });
+  $('#lanPriv').disabled = locked;   // スマホで開けるかどうかも、確かめてから
+  api('/api/lan').then(s => { $('#lanPriv').checked = s.priv; }).catch(() => { });
   const showAvail = a => { if (!a.available && !locked && !p.hello) { $('#privHello').disabled = true; $('#privHelloNote').textContent = a.why; } };
   if (helloAvail) showAvail(helloAvail);
   else api('/api/hello').then(a => { helloAvail = a; if (!$('#settings').hidden) showAvail(a); }).catch(() => { });
@@ -1513,10 +1515,12 @@ $('#privBox').addEventListener('click', async e => {
     if (S.canPick) privAct({ action: 'add', path: '' });
     else { const v = await ask('隠すフォルダの場所', '足す', { placeholder: 'C:\\Users\\…' }); if (v) privAct({ action: 'add', path: v }); }
   } else if (a === 'pin') {
+    let old = '';
+    if (S.priv.pin) { old = await ask('いまの暗証番号', '次へ', { password: true }); if (old === null) return; }
     const v = await ask(S.priv.pin ? `新しい暗証番号（空にすると暗証番号なし。${S.priv.hello ? 'Windows Hello と、' : ''}スマホで隠したものを開くのもできなくなります）` : '暗証番号（4 文字以上。忘れると、隠したフォルダを見るには設定を消すしかありません）', '決める', { password: true });
     if (v === null) return;
     if (v) { const v2 = await ask('もう一度', '決める', { password: true }); if (v2 === null) return; if (v2 !== v) { toast('暗証番号が合いません', true); return; } }
-    if (await privAct({ action: 'pin', pin: v })) toast(v ? '暗証番号を決めました' : '暗証番号を消しました');
+    if (await privAct({ action: 'pin', pin: v, old })) toast(v ? '暗証番号を決めました' : '暗証番号を消しました');
   }
 });
 $('#privOnly').onclick = () => setPrivOnly(!S.privOnly);
@@ -1808,14 +1812,19 @@ $('#lanPlace').onchange = e => setLan({ places: e.target.checked });
 $('#lanEdit').onchange = e => setLan({ edit: e.target.checked });
 $('#lanPriv').onchange = async e => {
   const on = e.target.checked;
+  e.target.checked = !on;   // うまくいったら drawLan が付け直す
   if (on && !S.priv.pin) {   // 暗証番号がまだ：ここで決めてから（スマホで開くときに聞く）
-    e.target.checked = false;
     const v = await ask('先に暗証番号を決めます（4 文字以上）。スマホで隠したものを開くときと、PC で「いまだけ見せる」ときに使います。', '次へ', { password: true });
     if (!v) return;
     const v2 = await ask('もう一度', '決める', { password: true }); if (v2 === null) return;
     if (v2 !== v) { toast('暗証番号が合いません', true); return; }
+    const was = S.priv.shown;
     if (!await privAct({ action: 'pin', pin: v })) return;
-    toast('暗証番号を決めました');
+    if (!was && !await privAct({ action: 'show', pin: v })) return;   // 決めると隠れるので、確かめてから元に戻す
+    await setLan({ priv: true });
+    if (!was) await privAct({ action: 'hide' });
+    toast('暗証番号を決めて、スマホでも開けるようにしました');
+    return;
   }
   setLan({ priv: on });
 };
