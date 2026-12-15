@@ -54,7 +54,19 @@ IMAGE_TYPES = {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'jfif': 'image/jpeg', 
 
 lib = Library(os.path.join(DATA, 'library.db'))
 # アプリ（app.py）から差し替える：フォルダを選ぶ、ウィンドウを前に出す
-hooks = {'pick_folder': None, 'focus': None, 'save_file': None, 'minimize': None, 'clear_cache': None, 'fullscreen': None}
+hooks = {'pick_folder': None, 'focus': None, 'save_file': None, 'minimize': None, 'clear_cache': None, 'fullscreen': None,
+         'drag_files': None, 'clipboard_files': None}
+DROPPED = {'n': 0}   # 窓に落とされた回数（画面はこれが増えたら取り込みの画面を開く）
+
+
+def dropped(paths):
+    """アプリの窓にエクスプローラーから落とされた（app.py から）"""
+    if importer.set_drop(paths):
+        DROPPED['n'] += 1
+        if hooks['focus']:
+            hooks['focus']()
+        return True
+    return False
 
 
 class ApiError(Exception):
@@ -72,6 +84,55 @@ def after_scan():
 
 def start_scan():
     return media.scan(lib, skip=[DATA], on_done=after_scan)
+
+
+WATCH = None   # フォルダの見張り（create_server で始める）
+
+
+def watch_on():
+    return bool(lib.get_setting('watch', True))
+
+
+def watch_want(p, action=0):
+    """見張りの知らせのうち、読み込み直すもの：写真・動画か、フォルダ（名前を変えた・消した）。data の中は気にしない"""
+    n = os.path.normcase(p)
+    if n.startswith(os.path.normcase(os.path.join(DATA, ''))) or n == os.path.normcase(DATA):
+        return False
+    parts = n.split(os.sep)
+    if any(x.startswith('.') or x in media.SKIP_DIRS for x in parts[:-1]):
+        return False
+    ext = os.path.splitext(n)[1]
+    if media.kind_of(n):
+        return True
+    if ext in ('.part', '.tmp', '.ini', '.db', '.db-wal', '.db-shm', '.db-journal', '.log', '.json', '.txt', '.xmp', '.aae', '.lnk', '.crdownload'):
+        return False
+    if action == 3:   # 中のファイルが変わるとフォルダの更新日時も変わる（それは中のファイルの知らせで分かる）
+        return False
+    return os.path.isdir(p) or not os.path.exists(p)   # フォルダができた・消えた・名前を変えた（消えたものはどちらか分からないので念のため）
+
+
+def rescan_from_watch():
+    """見張りから：読み込み直す（取り込み・ほかの読み込みのあいだは、あとでもう一度）。画面は ver が変われば読み直す"""
+    if importer.STATE.get('running') or media.STATE.get('running'):
+        return False
+    return start_scan() is not False
+
+
+def start_watch():
+    global WATCH
+    try:
+        import watcher
+        WATCH = watcher.Watcher(rescan_from_watch, watch_want)
+        WATCH.on = watch_on()
+        WATCH.set_roots(lib.folders())
+    except Exception as e:
+        print('フォルダを見張れません:', e)
+
+
+def watch_refresh():
+    if WATCH:
+        WATCH.on = watch_on()
+        WATCH.set_roots(lib.folders())
 
 
 def taken(m):
@@ -112,6 +173,10 @@ def priv_hide(reason=''):
     if PRIV['shown']:
         PRIV['shown'] = False
         lib.bump()
+        try:
+            CAST.on_hide()   # テレビに隠すフォルダのものを出していたら消す
+        except Exception as e:
+            print('テレビの写真を消せませんでした:', e)
         return True
     return False
 
@@ -274,6 +339,31 @@ def wall_candidates(c):
         keep = set(a['items']) if a else set()
         ms = [m for m in ms if m['id'] in keep]
     return ms
+
+
+def obs_items(q):
+    """配信（OBS）のスライドショーに出すもの。隠すフォルダ・非表示は、見せているときでも出さない（配信に映るので）"""
+    try:
+        album = int(q.get('album') or 0)
+    except ValueError:
+        album = 0
+    src = q.get('src') if q.get('src') in ('all', 'fav', 'rating', 'album', 'label') else 'all'
+    ms = wall_candidates({'video': q.get('video') == '1', 'caps': q.get('caps') == '1', 'source': src, 'album': album})
+    if src == 'label':
+        name = q.get('label') or ''
+        ms = [m for m in ms if name in (m['labels'] or [])]
+    if src == 'album':   # アルバムは決めた順
+        a = next((a for a in lib.albums() if a['id'] == album), None)
+        pos = {mid: i for i, mid in enumerate(a['items'])} if a else {}
+        ms.sort(key=lambda m: pos.get(m['id'], 0))
+    else:
+        ms.sort(key=lambda m: taken(m) or 0)
+    out = []
+    for m in ms:
+        out.append({'id': m['id'], 'v': 1 if m['kind'] == 'video' else 0, 't': taken(m), 'ext': m['ext'], 'rot': m.get('rotate') or 0,
+                    'mt': m['mtime'], 'dur': m.get('duration') or 0,
+                    'place': geo.label(m['lat'], m['lon']) if q.get('place') == '1' and m.get('lat') is not None else ''})
+    return out
 
 
 WALL = wallpaper.Wallpaper(DATA, lambda: lib.get_setting('wallpaper'), lambda c: lib.set_setting('wallpaper', c), wall_candidates, thumbs.render)
@@ -563,6 +653,7 @@ def ensure_library_folder(p):
         return
     fs = [f for f in fs if not os.path.normcase(os.path.join(f, '')).startswith(n)] + [os.path.abspath(p)]
     lib.set_setting('folders', fs)
+    watch_refresh()
 
 
 def default_import_dest():
@@ -827,7 +918,7 @@ class Handler(BaseHTTPRequestHandler):
                 ctype += '; charset=utf-8'
             return self._file(fn, ctype, 'no-cache')
         if path == '/api/status':
-            return self._json({'version': VERSION, 'folders': shown_roots()[0], 'folders_hidden': shown_roots()[1], 'scan': media.STATE, 'thumbs': thumbs.status(),
+            return self._json({'version': VERSION, 'watch': {'on': watch_on(), 'watching': WATCH.watching() if WATCH else 0}, 'drop': DROPPED['n'], 'app': bool(hooks['drag_files']), 'folders': shown_roots()[0], 'folders_hidden': shown_roots()[1], 'scan': media.STATE, 'thumbs': thumbs.status(),
                                'ver': lib.version, 'pick': bool(hooks['pick_folder']), 'export': export.STATE,
                                'import': {k: v for k, v in importer.STATE.items()}, 'similar': similar.STATE,
                                'cut': videocut.STATE, 'proposals': sum(p['status'] == 'pending' for p in PROPOSALS),
@@ -836,6 +927,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(compact())
         if path == '/api/wallpaper':
             return self._json(WALL.status())
+        if path == '/api/cast':
+            return self._json(CAST.status())
+        if path == '/obs':   # 配信（OBS）のブラウザソース用のスライドショー
+            return self._file(os.path.join(STATIC, 'obs.html'), 'text/html; charset=utf-8', 'no-cache')
+        if path == '/api/obs/list':
+            return self._json({'items': obs_items({k: v[-1] for k, v in q.items()}), 'ver': lib.version})
         if path == '/api/desk/mons':   # アイコンの後ろの窓（desk.py・desk.html）
             return self._json(WALL.desk_mons())
         if path == '/api/desk/now':
@@ -1009,6 +1106,7 @@ class Handler(BaseHTTPRequestHandler):
                         fs.append(f)
                 lib.set_setting('folders', fs)
                 start_scan()
+                watch_refresh()
             return self._json({'ok': True, 'new': new, **r})
         if path == '/api/folders/add':
             p = (b.get('path') or '').strip()
@@ -1028,12 +1126,18 @@ class Handler(BaseHTTPRequestHandler):
             fs = [f for f in fs if not os.path.normcase(os.path.join(f, '')).startswith(n)] + [p]   # 中のフォルダは外側にまとめる
             lib.set_setting('folders', fs)
             start_scan()
+            watch_refresh()
             return self._json({'ok': True, 'folders': shown_roots()[0]})
         if path == '/api/folders/remove':
             p = b.get('path') or ''
             lib.set_setting('folders', [f for f in lib.folders() if f != p])
             start_scan()   # 外したフォルダの写真・動画はライブラリから外す（ファイルはそのまま）
+            watch_refresh()
             return self._json({'ok': True, 'folders': shown_roots()[0]})
+        if path == '/api/watch':
+            lib.set_setting('watch', bool(b.get('on')))
+            watch_refresh()
+            return self._json({'on': watch_on(), 'watching': WATCH.watching() if WATCH else 0})
         if path == '/api/scan':
             return self._json({'ok': start_scan()})
         if path == '/api/rate':
@@ -1311,6 +1415,49 @@ class Handler(BaseHTTPRequestHandler):
             if vdest:
                 ensure_library_folder(vdest)
             return self._json({'ok': importer.start(lib, dest, pattern, on_done=start_scan, video_dest=vdest), 'dest': dest, 'video_dest': vdest})
+        if path == '/api/cast/discover':
+            try:
+                return self._json({'devices': CAST.discover()})
+            except Exception as e:
+                raise ApiError(502, f'テレビを探せませんでした（{e}）')
+        if path == '/api/cast/connect':
+            CAST.connect(b.get('device') or {})
+            if b.get('id') is not None:
+                CAST.show(b['id'])
+            return self._json(CAST.status())
+        if path == '/api/cast/show':
+            CAST.show(b.get('id'))
+            return self._json(CAST.status())
+        if path == '/api/cast/control':
+            CAST.control(str(b.get('action') or '').upper(), b.get('value'))
+            return self._json(CAST.status())
+        if path == '/api/cast/disconnect':
+            CAST.disconnect()
+            return self._json(CAST.status())
+        if path == '/api/test/drop' and os.environ.get('KASANE_DRAG_FAKE'):
+            return self._json({'ok': dropped([str(x) for x in b.get('paths') or []])})
+        if path == '/api/import/add-folders':   # 落としたフォルダを、コピーせずに読み込むフォルダに足す
+            dirs = [d for d in importer.DROP['paths'] if os.path.isdir(d)]
+            if not dirs:
+                raise ApiError(400, '足せるフォルダがありません')
+            for d in dirs:
+                ensure_library_folder(d)
+            importer.DROP.update(paths=[])
+            start_scan()
+            return self._json({'ok': True, 'folders': shown_roots()[0]})
+        if path in ('/api/drag-out', '/api/clipboard-files'):
+            # 写真・動画のファイルを外へ（ドラッグ・コピー）。ライブラリにあるものだけ
+            hook = hooks['drag_files' if path == '/api/drag-out' else 'clipboard_files']
+            if not hook:
+                return self._json({'ok': False})   # ブラウザで開いているとき
+            out = []
+            for i in ids()[:5000]:
+                m = lib.get(i)
+                if m and not m.get('missing') and os.path.isfile(m['path']) and (PRIV['shown'] or not is_priv(m)):
+                    out.append(m['path'])
+            if out:
+                hook(out)
+            return self._json({'ok': bool(out), 'n': len(out)})
         if path == '/api/import/pick':
             # 取り込み先を選ぶだけ
             p = hooks['pick_folder']() if hooks['pick_folder'] else ''
@@ -1830,6 +1977,218 @@ class MobileHandler(Handler):
         raise ApiError(404, 'not found')
 
 
+# ---------- キャスト（Google Cast：Chromecast・Google TV・Nest Hub など） ----------
+# 機器（テレビなど）が写真・動画を取りに来るための入口。キャストしている間だけ家のネットワークに開く。
+# 入れるのは「合言葉付きの、このキャストで送った写真・動画だけ」。合言葉は起動のたびに変わる。
+CAST_IMG = 1920            # テレビへ送る写真の長いほう
+CAST_VIDEO = {'mp4': 'video/mp4', 'm4v': 'video/mp4', 'mov': 'video/mp4', 'webm': 'video/webm'}   # テレビで流せる動画
+
+
+class CastHandler(Handler):
+    def _check(self, write):
+        if write or not self.path.startswith(f'/c/{CAST.token}/'):
+            raise ApiError(404, 'not found')
+
+    def end_headers(self):
+        self.send_header('Access-Control-Allow-Origin', '*')
+        super().end_headers()
+
+    def route_get(self, path, q):
+        m = re.fullmatch(rf'/c/{re.escape(CAST.token)}/(img|video)/(\d+)', path)
+        if not m or int(m.group(2)) not in CAST.allowed:
+            raise ApiError(404, 'not found')
+        d = lib.get(int(m.group(2)))
+        if not d or d.get('missing') or not visible([d]):
+            raise ApiError(404, 'not found')
+        if m.group(1) == 'video':
+            return self._file(d['path'], CAST_VIDEO.get(d['ext'], 'video/mp4'), 'no-store')
+        b = CAST.image(d)
+        if not b:
+            raise ApiError(404, 'not found')
+        return self._send(200, b, 'image/jpeg', {'Cache-Control': 'no-store'})
+
+
+class _FakeCast:
+    """確かめ用（KASANE_CAST_FAKE）：本物の機器につながずに、送ったものをログに出す"""
+    def __init__(self, host, port):
+        self.alive, self.loads = True, []
+        self.status = {'state': 'IDLE', 'time': 0.0, 'duration': 0.0, 'idle_reason': None, 'volume': 0.5, 'muted': False,
+                       'updated': time.time(), 'error': None, 'content': None}
+
+    def launch(self):
+        pass
+
+    def load(self, url, ctype, meta, start=0.0, autoplay=True, metadata=None):
+        self.loads.append(url)
+        self.status.update(state='PLAYING', content=url, updated=time.time())
+        print('CAST_FAKE load', ctype, url, json.dumps(metadata, ensure_ascii=False), flush=True)
+
+    def media(self, typ, **kw):
+        print('CAST_FAKE media', typ, flush=True)
+        if typ == 'STOP':
+            self.status['state'] = 'IDLE'
+
+    def set_volume(self, level):
+        self.status['volume'] = level
+
+    def close(self, stop_app=True):
+        self.alive = False
+        print('CAST_FAKE close', flush=True)
+
+    def now(self):
+        return {**self.status, 'alive': self.alive}
+
+
+class CastManager:
+    def __init__(self):
+        self.token = secrets.token_urlsafe(24)
+        self.conn = None
+        self.device = None
+        self.lan = None
+        self.base = ''
+        self.cur = None        # いまテレビに出しているもの（id）
+        self.allowed = set()   # このキャストで送ったもの（テレビが取りに来てよいもの）
+        self.cache = {}        # (id, 更新日時, 回転) → JPEG（いくつかだけ）
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def fake():
+        return bool(os.environ.get('KASANE_CAST_FAKE'))
+
+    def discover(self):
+        if self.fake():
+            return [{'name': '確かめ用のテレビ', 'model': 'Fake', 'host': '127.0.0.1', 'port': 8009, 'id': 'fake', 'group': False}]
+        import cast
+        return [d for d in cast.discover(3.0) if d.get('screen') and not d.get('group')]   # 画面のある機器だけ（スピーカー・グループは出さない）
+
+    def _lan_url(self, host):
+        # 機器から見たこのパソコンの住所
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect((host, 9))
+            ip = s.getsockname()[0]
+        finally:
+            s.close()
+        if not self.lan:
+            for port in (8771, 0):   # 8770 は Kanade のキャストが使う
+                try:
+                    self.lan = Server(('127.0.0.1' if self.fake() else '0.0.0.0', port), CastHandler)
+                    break
+                except OSError:
+                    continue
+            threading.Thread(target=self.lan.serve_forever, daemon=True, name='cast-lan').start()
+        return f'http://{ip}:{self.lan.server_address[1]}/c/{self.token}/'
+
+    def connect(self, dev):
+        with self.lock:
+            self._close()
+            try:
+                if self.fake():
+                    self.conn = _FakeCast(dev['host'], int(dev['port']))
+                else:
+                    import cast
+                    self.conn = cast.Connection(dev['host'], int(dev['port']))
+                self.conn.launch()
+                self.base = self._lan_url(dev['host'])
+            except Exception as e:
+                self._close()
+                raise ApiError(502, f'{dev.get("name", "機器")}につなげませんでした（{e}）')
+            self.device = {k: dev.get(k) for k in ('name', 'model', 'host', 'port', 'id')}
+
+    def image(self, m):
+        key = (m['id'], int(m['mtime'] or 0), int(m.get('rotate') or 0))
+        b = self.cache.get(key)
+        if b is None:
+            import io
+            im = thumbs.render(m, CAST_IMG)
+            if im is None:
+                return None
+            out = io.BytesIO()
+            im.convert('RGB').save(out, 'JPEG', quality=88)
+            b = out.getvalue()
+            self.cache[key] = b
+            while len(self.cache) > 6:
+                self.cache.pop(next(iter(self.cache)))
+        return b
+
+    def show(self, mid):
+        c = self.conn
+        if not c or not c.alive:
+            raise ApiError(409, 'キャストしていません')
+        m = lib.get(int(mid)) if int(mid) >= 0 else None
+        if not m or m.get('missing') or not visible([m]):
+            raise ApiError(404, 'ライブラリの外のものはテレビに出せません')
+        name = m['name']
+        when = datetime.fromtimestamp(taken(m)).strftime('%Y-%m-%dT%H:%M:%S') if taken(m) else None
+        if m['kind'] == 'video':
+            if m['ext'] not in CAST_VIDEO:
+                raise ApiError(400, f'この形式（{m["ext"].upper()}）の動画はテレビで流せません')
+            url, ctype = f'{self.base}video/{m["id"]}', CAST_VIDEO[m['ext']]
+            meta = {'metadataType': 1, 'title': name, 'releaseDate': when}
+        else:
+            if not self.image(m):   # 先に作っておく（テレビが取りに来たらすぐ渡せるように）
+                raise ApiError(400, 'この写真はテレビに出せませんでした')
+            url, ctype = f'{self.base}img/{m["id"]}?v={int(m["mtime"] or 0)}_{int(m.get("rotate") or 0)}', 'image/jpeg'
+            meta = {'metadataType': 4, 'title': name, 'creationDateTime': when}
+            if m.get('lat') is not None:
+                meta['location'] = geo.label(m['lat'], m['lon'])
+        self.allowed.add(m['id'])
+        try:
+            c.load(url, ctype, {'duration': m.get('duration') or None}, 0.0, True, metadata={k: v for k, v in meta.items() if v})
+        except Exception as e:
+            raise ApiError(502, str(e))
+        self.cur = m['id']
+
+    def control(self, action, value=None):
+        c = self.conn
+        if not c or not c.alive:
+            raise ApiError(409, 'キャストしていません')
+        if action in ('PLAY', 'PAUSE', 'STOP'):
+            c.media(action)
+        elif action == 'SEEK':
+            c.media('SEEK', currentTime=float(value or 0))
+        elif action == 'VOLUME':
+            c.set_volume(float(value))
+
+    def on_hide(self):
+        """隠すフォルダをまた隠した：テレビに出していたら消し、取りに来られないようにする"""
+        fs = priv_conf()['folders']
+        priv = {i for i in self.allowed if (lambda m: m and is_priv(m, fs))(lib.get(i))}
+        self.allowed -= priv
+        if self.cur in priv and self.conn and self.conn.alive:
+            self.conn.media('STOP')
+            self.cur = None
+
+    def status(self):
+        c = self.conn
+        if not c:
+            return {'connected': False}
+        return {'connected': c.alive, 'device': self.device, 'cur': self.cur, **c.now()}
+
+    def _close(self, stop_app=True):
+        if self.conn:
+            try:
+                self.conn.close(stop_app)
+            except Exception:
+                pass
+        self.conn = None
+        self.device = None
+        self.cur = None
+        self.allowed = set()
+        self.cache = {}
+        if self.lan:
+            self.lan.shutdown()
+            self.lan.server_close()
+            self.lan = None
+
+    def disconnect(self):
+        with self.lock:
+            self._close()
+
+
+CAST = CastManager()
+
+
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False   # Windows ではこれが有効だと、使用中のポートにもう 1 つ立ってしまう
     daemon_threads = True
@@ -1846,15 +2205,20 @@ def create_server():
         server = Server((HOST, PORT), Handler)
     except OSError:
         return None
+    if os.environ.get('KASANE_DRAG_FAKE'):   # 確かめ用：ドラッグ・コピーはログに出すだけ、/api/test/drop で落としたことにできる
+        hooks['drag_files'] = lambda ps: print('DRAG_FAKE drag', json.dumps(ps, ensure_ascii=False), flush=True)
+        hooks['clipboard_files'] = lambda ps: print('DRAG_FAKE clip', json.dumps(ps, ensure_ascii=False), flush=True)
     if lib.folders():
         start_scan()
+    start_watch()
     LAN.start()   # 設定で「スマホで見る」をオンにしていれば
     wc = WALL.conf()
     if wc['on'] or wc['accent_saved']:
         WALL.start()   # デスクトップの背景を替える（タスクバーの色を戻し忘れていれば戻す）
     threading.Thread(target=backup_auto_loop, daemon=True, name='backup-auto').start()
     import atexit
-    atexit.register(WALL.shutdown)   # アイコンの後ろの窓を止める
+    atexit.register(WALL.shutdown)
+    atexit.register(CAST.disconnect)   # テレビのプレイヤーも閉じる   # アイコンの後ろの窓を止める
     return server
 
 

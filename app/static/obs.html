@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Kasane スライドショー（OBS）</title>
+<style>
+  /* 配信（OBS）のブラウザソース用のスライドショー。設定は URL（設定 →「連携」→「配信（OBS）」で作る）
+     隠すフォルダ・非表示にしたものは出さない。先に読み終えてから替える（カクつかない） */
+  html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; background: transparent; }
+  body.black { background: #000; }
+  .l { position: absolute; inset: 0; opacity: 0; transition: opacity var(--fade, 1.2s) ease; overflow: hidden; }
+  .l.on { opacity: 1; }
+  .l img, .l video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+  .cover .l img.m, .cover .l video { object-fit: cover; }
+  .l .bg { object-fit: cover; filter: blur(40px) brightness(.55); transform: scale(1.12); }
+  .l.zoom img.m { animation: kb var(--kb, 10s) ease-out forwards; }
+  @keyframes kb { from { transform: scale(1); } to { transform: scale(1.08); } }
+  .cap { position: absolute; left: 3.2vw; bottom: 3.6vh; color: #fff; font: 600 2.6vh/1.35 "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
+         text-shadow: 0 0 6px #000, 0 2px 3px #000a; letter-spacing: .02em; }
+  .cap small { display: block; font-weight: 400; font-size: 2.1vh; opacity: .9; }
+  .cap.r { left: auto; right: 3.2vw; text-align: right; }
+</style>
+</head>
+<body>
+<script>
+  const P = new URLSearchParams(location.search);
+  const SEC = Math.max(2, Math.min(600, +P.get('sec') || 8));
+  const ORDER = P.get('order') || 'shuffle';           // shuffle：ばらばら・new：新しい順・old：古い順
+  const FIT = P.get('fit') || 'contain';               // contain：全部入れる・cover：いっぱい
+  const BG = P.get('bg') || 'blur';                     // blur：余白は同じ写真をぼかして・black・none（透明）
+  const CAP = P.get('cap') || 'none';                   // none・date・datetime
+  const POS = P.get('pos') === 'right' ? 'r' : '';
+  const SOUND = P.get('sound') === '1';
+  const VMAX = Math.max(0, +P.get('vmax') || 0);        // 動画を流す長さの上限（秒。0 は最後まで）
+  const ZOOM = P.get('zoom') === '1';                   // ゆっくり寄る
+  const FADE = P.get('fade') === '0' ? 0 : 1.2;
+  document.body.classList.toggle('black', BG === 'black');
+  document.body.classList.toggle('cover', FIT === 'cover');
+  document.documentElement.style.setProperty('--fade', FADE + 's');
+  document.documentElement.style.setProperty('--kb', (SEC + FADE + 1) + 's');
+  const q = new URLSearchParams();
+  for (const k of ['src', 'album', 'label', 'video', 'caps']) if (P.get(k)) q.set(k, P.get(k));
+  if (P.get('place') === '1') q.set('place', '1');
+
+  const WD = ['日', '月', '火', '水', '木', '金', '土'];
+  const fmt = ts => { const d = new Date(ts * 1000); return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日（${WD[d.getDay()]}）` + (CAP === 'datetime' ? ` ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : ''); };
+  const srcOf = m => m.v ? `/file/${m.id}` : (m.rot || ['heic', 'heif', 'tif', 'tiff'].includes(m.ext)) ? `/preview/${m.id}?m=${m.mt}_${m.rot}` : `/file/${m.id}`;
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  let items = [], order = [], pos = -1, ver = -1, shown = null, timer = 0;
+  function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+  function makeOrder(keepId) {
+    order = items.map((_, i) => i);
+    if (ORDER === 'shuffle') shuffle(order); else if (ORDER === 'new' && P.get('src') !== 'album') order.reverse();
+    pos = keepId != null ? Math.max(-1, order.findIndex(i => items[i].id === keepId)) : -1;
+  }
+  async function load() {
+    try {
+      const r = await (await fetch('/api/obs/list?' + q, { cache: 'no-store' })).json();
+      if (r.ver === ver) return;
+      const cur = shown?._id;
+      ver = r.ver; items = r.items;
+      makeOrder(cur);
+    } catch { }
+  }
+
+  async function layer(m) {
+    const l = document.createElement('div');
+    l.className = 'l' + (ZOOM && !m.v ? ' zoom' : '');
+    l._id = m.id;
+    if (BG === 'blur' && FIT !== 'cover') { const b = new Image(); b.className = 'bg'; b.src = m.v ? `/thumb/${m.id}?m=${m.mt}_${m.rot}` : srcOf(m); l.append(b); }
+    if (m.v) {
+      const v = document.createElement('video');
+      v.className = 'm'; v.muted = !SOUND; v.playsInline = true; v.preload = 'auto'; v.disablePictureInPicture = true;
+      v.src = srcOf(m);
+      l.append(v);
+      await new Promise((ok, ng) => { v.oncanplay = ok; v.onerror = ng; setTimeout(ng, 20000); });
+      l._video = v;
+    } else {
+      const im = new Image();
+      im.className = 'm'; im.decoding = 'async'; im.src = srcOf(m);
+      await im.decode();   // 読み終えるまで前のを出しておく
+      l.append(im);
+    }
+    if (CAP !== 'none' && m.t) {
+      const c = document.createElement('div');
+      c.className = 'cap ' + POS;
+      c.innerHTML = esc(fmt(m.t)) + (m.place ? `<small>${esc(m.place)}</small>` : '');
+      l.append(c);
+    }
+    return l;
+  }
+
+  async function next() {
+    clearTimeout(timer);
+    if (!items.length) { timer = setTimeout(async () => { await load(); next(); }, 10000); return; }
+    let l = null;
+    for (let tries = 0; tries < Math.min(items.length, 5) && !l; tries++) {
+      pos++;
+      if (pos >= order.length) { makeOrder(); pos = 0; }
+      try { l = await layer(items[order[pos]]); } catch { l = null; }   // 読めないものは飛ばす
+    }
+    if (!l) { timer = setTimeout(next, 3000); return; }
+    document.body.append(l);
+    let wait = SEC * 1000;
+    if (l._video) {
+      const v = l._video;
+      try { await v.play(); } catch { v.muted = true; try { await v.play(); } catch { } }   // 音ありで流せないときは音なしで
+      const d = isFinite(v.duration) ? v.duration : SEC;
+      wait = Math.max(2, VMAX ? Math.min(d, VMAX) : d) * 1000;
+      v.onended = () => next();
+    }
+    requestAnimationFrame(() => requestAnimationFrame(() => l.classList.add('on')));
+    const old = shown; shown = l;
+    setTimeout(() => {
+      if (old) { old.querySelectorAll('video').forEach(v => { v.onended = null; v.pause(); v.removeAttribute('src'); v.load(); }); old.remove(); }
+    }, FADE * 1000 + 200);
+    timer = setTimeout(next, wait);
+  }
+
+  load().then(next);
+  setInterval(load, 5 * 60 * 1000);   // 写真が増えた・★を付けた、などを 5 分ごとに取り込む
+</script>
+</body>
+</html>

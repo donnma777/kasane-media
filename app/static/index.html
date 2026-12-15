@@ -32,6 +32,7 @@
     <div class="side-sec" id="labelHead" hidden>ラベル</div>
     <nav id="labelNav"></nav>
     <div class="side-foot">
+      <div id="updateNote" class="update-note" hidden></div>
       <div id="scanStatus" class="scan-status"></div>
       <button id="btnSettings" class="ghost">⚙ 設定</button>
     </div>
@@ -85,6 +86,7 @@
     <button data-va="cut" title="動画を切り出す（X）">✂ 切り出す</button>
     <button data-va="pip" title="小窓で流す（P）。ほかの写真を見ている間も流れ続けます">⧉ 小窓</button>
     <button data-va="slide" id="vSlide" title="スライドショー（スペース）">▶ スライドショー</button>
+    <button data-va="cast" id="vCast" title="テレビに出す（Chromecast・Google TV など）">📺</button>
     <button data-va="full" id="vFullBtn" title="全画面（F11）">⛶</button>
     <button data-va="info" title="情報（I）">ⓘ</button>
     <button data-va="more" title="ほかの操作">⋯</button>
@@ -133,6 +135,8 @@
     <p class="muted">写真・動画の入っているフォルダを選びます。中のフォルダも全部読み込みます。ファイルを動かしたり書き換えたりはしません。</p>
     <div id="folderList" class="folder-list"></div>
     <div class="row"><button id="btnAddFolder" class="primary">＋ フォルダを足す</button><input id="folderPath" placeholder="または場所を入れる（C:\Users\…\Pictures）" hidden><button id="btnAddPath" hidden>足す</button><span class="sp"></span><button id="btnRescan">読み込み直す</button></div>
+      <label class="chk"><input type="checkbox" id="watchOn"> フォルダを見張る（写真・動画を入れたり消したりしたら、少し待ってから自動で読み込み直す）</label>
+    <p class="muted small" id="watchNote"></p>
   </section>
   <section data-sec="phone" hidden>
     <h3>スマホで見る</h3>
@@ -178,6 +182,27 @@
     <h3>エクスプローラーから開く</h3>
     <p class="muted">写真・動画（たくさん選んでも）やフォルダを右クリックしたときの「プログラムから開く」と「Kasane で開く」に出します。この PC のいまのユーザーの分だけで、ダブルクリックで開くアプリは変えません。ライブラリの外のファイルも見られます（ライブラリには入れません）。Windows 11 では「Kasane で開く」は「その他のオプションを確認」の中に出ます。</p>
     <div id="fregBox"></div>
+    <h3>配信（OBS）</h3>
+    <p class="muted">OBS の「ソース」→「＋」→「ブラウザ」で下の URL を貼ると、Kasane の写真・動画がスライドショーで流れます（幅 1920・高さ 1080 がおすすめ）。待ち時間の画面や、思い出の写真を流すのに。OBS とこの PC が同じときに使えます。見た目を変えたら URL を貼り直してください。</p>
+    <div class="obs-set">
+      <div class="row"><span>流す写真</span><select id="obsSrc"><option value="all">全部</option><option value="fav">お気に入り</option><option value="rating">★3 つ以上</option><option value="album">アルバム…</option><option value="label">ラベル…</option></select>
+        <select id="obsAlbum" hidden></select><select id="obsLabel" hidden></select></div>
+      <div class="row"><span>1 枚の時間</span><select id="obsSec"><option value="4">4 秒</option><option value="6">6 秒</option><option value="8">8 秒</option><option value="10">10 秒</option><option value="15">15 秒</option><option value="30">30 秒</option><option value="60">1 分</option></select>
+        <span>順番</span><select id="obsOrder"><option value="shuffle">ばらばら</option><option value="new">新しい順</option><option value="old">古い順（アルバムは決めた順）</option></select></div>
+      <div class="row"><span>合わせ方</span><select id="obsFit"><option value="contain">写真を全部入れる</option><option value="cover">画面いっぱい（はみ出したところは切る）</option></select>
+        <span>余白</span><select id="obsBg"><option value="blur">同じ写真をぼかして</option><option value="black">黒</option><option value="none">透明（後ろのソースが見える）</option></select></div>
+      <div class="row"><span>文字</span><select id="obsCap"><option value="none">出さない</option><option value="date">撮った日</option><option value="datetime">撮った日と時刻</option></select>
+        <label class="chk"><input type="checkbox" id="obsPlace"> 場所（市区町村）も</label>
+        <select id="obsPos"><option value="left">左下</option><option value="right">右下</option></select></div>
+      <label class="chk"><input type="checkbox" id="obsZoom"> ゆっくり寄る（写真だけ）</label>
+      <label class="chk"><input type="checkbox" id="obsVideo"> 動画も流す</label>
+      <div class="row" id="obsVidRow" hidden><label class="chk"><input type="checkbox" id="obsSound"> 動画の音も出す（OBS の音声ミキサーに出ます）</label>
+        <span>長さ</span><select id="obsVmax"><option value="0">最後まで</option><option value="10">はじめの 10 秒</option><option value="30">はじめの 30 秒</option><option value="60">はじめの 1 分</option></select></div>
+      <label class="chk"><input type="checkbox" id="obsCaps"> スクショ・録画の画面写真も使う</label>
+      <div class="row"><input id="obsUrl" class="mono grow" readonly><button id="obsCopy" class="primary">URL をコピー</button><a id="obsTry" href="/obs" target="_blank" rel="noopener" class="btn ghost">ブラウザで見てみる</a></div>
+      <p class="muted small" id="obsCount"></p>
+      <p class="muted small">隠すフォルダ・非表示にしたものは、見せているときでも流しません（配信に映るので）。写真が増えたり ★ を付けたりすると、5 分ほどで流れるものに入ります。</p>
+    </div>
   </section>
   <section data-sec="tools" hidden>
     <h3>タスクトレイ</h3>
@@ -236,6 +261,8 @@
       <div><div class="about-name">Kasane（重）</div><div class="muted">PC の中だけで動く写真・動画の整理 · <span id="verText"></span></div></div>
     </div>
     <p class="muted">★・お気に入り・ラベル・アルバム・回転・直した日付は Kasane の中に覚え、元のファイルには書きません。</p>
+    <div class="row"><button id="btnUpdateCheck">アップデートを確認</button><span id="updateResult" class="muted"></span></div>
+    <label class="chk"><input type="checkbox" id="updateAuto"> 起動したときにもアップデートを確認する（1 日 1 回まで。あれば左下でお知らせします）</label>
 
     <h3>使い方・お知らせ</h3>
     <div class="about-links">
@@ -259,7 +286,7 @@
     </div>
 
     <h3>データとネット</h3>
-    <p class="muted">ライブラリ・設定・サムネイルはこの PC の中だけに置きます（<span id="aboutData" class="mono"></span>）。インターネットにはつなぎません。「スマホで見る」・テレビ（DLNA）は、オンにしたときだけ家のネットの中で開きます。</p>
+    <p class="muted">ライブラリ・設定・サムネイルはこの PC の中だけに置きます（<span id="aboutData" class="mono"></span>）。インターネットにつなぐのは、アップデートの確認（GitHub に新しい版を聞くだけ。オフにできます）と、リンクを開いたときだけです。「スマホで見る」・テレビ（DLNA）は、オンにしたときだけ家のネットの中で開きます。</p>
 
     <h3>使っているソフト・データ</h3>
     <p class="muted">Python、pywebview（Microsoft Edge WebView2）、Pillow、comtypes、PyWinRT ほか。それぞれのライセンスに従って使っています。地名のデータは GeoNames（CC BY 4.0）をもとにしています。</p>
@@ -296,10 +323,11 @@
 
 <div id="importDlg" class="modal" hidden>
   <div class="dlg wide">
-    <h2>スマホから取り込む</h2>
-    <p class="muted">USB でつないだスマホ・SD カードの写真・動画を、撮った日のフォルダへコピーします。スマホの中は変えません。一度取り込んだものと、名前が違っても中身が同じものがもうあれば飛ばします。</p>
-    <p class="muted small">Android は通知から「ファイル転送」に、iPhone は「このコンピュータを信頼」を押してロックを外してください。</p>
+    <h2 id="impTitle">スマホから取り込む</h2>
+    <p class="muted" id="impLead">USB でつないだスマホ・SD カードの写真・動画を、撮った日のフォルダへコピーします。スマホの中は変えません。一度取り込んだものと、名前が違っても中身が同じものがもうあれば飛ばします。</p>
+    <p class="muted small" id="impPhoneNote">Android は通知から「ファイル転送」に、iPhone は「このコンピュータを信頼」を押してロックを外してください。</p>
     <div id="impSources" class="imp-sources"></div>
+    <div class="row" id="impDirsRow" hidden><button id="impAddDirs" class="ghost">コピーせずに、このフォルダをそのまま読み込むフォルダに足す</button></div>
     <div class="row"><button id="impRefresh" class="ghost">探し直す</button><span class="sp"></span><button id="impScan" class="primary">中を調べる</button></div>
     <div id="impPlan" hidden>
       <p id="impPlanText"></p>
@@ -333,6 +361,7 @@
   </div>
 </div>
 <div id="menu" class="menu" hidden></div>
+<div id="dropHint" class="drop-hint" hidden><div><b>ここに落とすと取り込みます</b><span>写真・動画・フォルダを、撮った日のフォルダへコピーします（元はそのまま）</span></div></div>
 <div id="toast" class="toast" hidden></div>
 <script src="/static/qr-core.js"></script>
 <script src="/static/app.js"></script>

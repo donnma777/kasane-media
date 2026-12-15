@@ -185,6 +185,79 @@ def clear_cache(win):
         print('キャッシュを消せませんでした:', e)
 
 
+# このアプリから始めたドラッグ（外へコピー）。自分の窓に落ちたときは取り込みにしない
+_own_drag = {'paths': set(), 'until': 0.0}
+
+
+def own_drop(paths, now=None):
+    """落とされたファイルが、このアプリからドラッグし始めたものか（ドラッグ中か、終わって 5 秒以内）"""
+    import time
+    now = time.time() if now is None else now
+    norm = {os.path.normcase(os.path.normpath(p)) for p in paths}
+    return bool(norm) and now <= _own_drag['until'] and norm <= _own_drag['paths']
+
+
+def drag_files(win, paths):
+    """写真・動画のファイルを、Windows のドラッグで外（デスクトップ・エクスプローラー・LINE など）へ渡す。
+    外へは必ずコピーだけ（移動にすると、元の場所から消えてしまうため）"""
+    from System import Action, Array, String
+    from System.Windows.Forms import DataFormats, DataObject, DragDropEffects
+
+    def button_down():
+        u = ctypes.windll.user32
+        vk = 0x02 if u.GetSystemMetrics(23) else 0x01   # 左右を入れ替えている人は右ボタン
+        return bool(u.GetAsyncKeyState(vk) & 0x8000)
+
+    def apply():
+        import time
+        try:
+            # もうボタンを離していたら始めない（離したあとに始めると、次にマウスを動かした場所へ落ちてしまう）
+            if not button_down():
+                return
+            _own_drag['paths'] = {os.path.normcase(os.path.normpath(p)) for p in paths}
+            _own_drag['until'] = float('inf')   # ドラッグのあいだはずっと
+            data = DataObject(DataFormats.FileDrop, Array[String](paths))
+            r = win.native.DoDragDrop(data, DragDropEffects.Copy)
+            print('ドラッグ:', len(paths), '件 →', r, flush=True)
+        except Exception as e:
+            print('ドラッグできませんでした:', e, flush=True)
+        finally:
+            if _own_drag['until'] == float('inf'):
+                _own_drag['until'] = time.time() + 5   # 窓の「落とされた」の知らせは少し遅れて届くことがある
+    win.native.BeginInvoke(Action(apply))   # 待たない（ドラッグが終わるまで戻らないため）
+
+
+def clipboard_files(win, paths):
+    """写真・動画のファイルをクリップボードへ（エクスプローラーで Ctrl+V するとコピーされる）"""
+    def apply():
+        from System.Collections.Specialized import StringCollection
+        from System.Windows.Forms import Clipboard
+        sc = StringCollection()
+        for p in paths:
+            sc.Add(p)
+        Clipboard.SetFileDropList(sc)
+    on_ui_thread(win, apply)
+
+
+def setup_drop(win):
+    """エクスプローラーから写真・動画・フォルダを落とされたとき、その場所をサーバーへ渡す（画面からは場所が見えないため）。
+    pywebview が WebView2 から本当の場所を受け取ってくれる（pywebviewFullPath）"""
+    from webview.dom import DOMEventHandler
+
+    def on_drop(e):
+        try:
+            files = (e.get('dataTransfer') or {}).get('files') or []
+            paths = [f.get('pywebviewFullPath') for f in files if f.get('pywebviewFullPath')]
+            if paths and not own_drop(paths):   # 自分の写真を窓の中で動かしただけなら取り込まない
+                server.dropped(paths)
+        except Exception as ex:
+            print('ドロップを受け取れませんでした:', ex)
+    try:
+        win.dom.document.events.drop += DOMEventHandler(on_drop, prevent_default=True)
+    except Exception as e:
+        print('ドロップの受け取りを始められませんでした:', e)
+
+
 def autostart_refresh():
     try:
         import autostart
@@ -251,9 +324,12 @@ def main():
     server.hooks['minimize'] = lambda: (set_fullscreen(win, False), win.minimize())
     server.hooks['fullscreen'] = lambda on: set_fullscreen(win, on)
     server.hooks['clear_cache'] = lambda: clear_cache(win)
+    server.hooks['drag_files'] = lambda paths: drag_files(win, paths)
+    server.hooks['clipboard_files'] = lambda paths: clipboard_files(win, paths)
     win.events.minimized += lambda: server.on_minimized()
     win.events.shown += lambda: setup_window(win)
     win.events.shown += tr.start
+    win.events.loaded += lambda: setup_drop(win)   # 読み込み直すと消えるので毎回
     win.events.closing += on_closing
     webview.start(gui='edgechromium', private_mode=False, storage_path=os.path.join(DATA, 'webview'))
     tr.dispose()

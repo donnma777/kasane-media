@@ -183,8 +183,15 @@ const shortLabel = ts => { const d = new Date(ts * 1000); return S.group === 'ye
   : d.getFullYear() === new Date().getFullYear() ? `${d.getMonth() + 1}/${d.getDate()}（${WD[d.getDay()]}）` : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
 const groupLabel = ts => { const d = new Date(ts * 1000); return S.group === 'year' ? `${d.getFullYear()}年` : S.group === 'month' ? `${d.getFullYear()}年${d.getMonth() + 1}月` : fmtDate(ts, false); };
 
-function navigate(view, arg = null) {
+// push=true：今の画面を「戻る」の履歴に積む（ブラウザのように。進む履歴は消える）。同じ画面へは積まない
+S.back = []; S.fwd = [];
+function navigate(view, arg = null, push = true, scroll = 0) {
   if (view !== S.view || arg !== S.arg) {
+    if (push) {
+      S.back.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop, search: S.search });
+      if (S.back.length > 100) S.back.shift();
+      S.fwd = [];
+    }
     S.prev = { view: S.view, arg: S.arg };
     S.view = view; S.arg = arg; S.sel.clear();
     if (view === 'privs') S.privTrail = true; else if (view !== 'folder') S.privTrail = false;   // 隠したフォルダから入ったら、戻るでそこへ
@@ -192,7 +199,50 @@ function navigate(view, arg = null) {
   }
   $('#content').scrollTop = 0;
   render(true);
+  if (scroll) { $('#content').scrollTop = scroll; draw(); }   // 戻る・進むでは見ていた場所へ
 }
+// 戻れる画面か（消したアルバム・隠したフォルダなどは飛ばす）
+function historyOk(h) {
+  if (h.view === S.view && h.arg === S.arg) return false;
+  if (h.view === 'album') return !!albumOf(h.arg);
+  if (h.view === 'smart') return !!smartOf(h.arg);
+  if (h.view === 'privs') return !!(S.priv?.shown && S.priv.count);
+  if (h.view === 'label') return (S.labelNames || []).includes(h.arg);
+  if (h.view === 'folder') { const a = String(h.arg).toLowerCase(); return S.all.some(x => x.folder.toLowerCase() === a || x.folder.toLowerCase().startsWith(a + '\\')); }
+  if (h.view === 'place') return S.all.some(x => x.place === h.arg);
+  return true;
+}
+// 戻る・進む（マウスの横のボタン・Alt+←→・Backspace）。大きく見る画面・設定を開いていれば、まずそれを閉じる
+function goHistory(dir) {
+  if (!$('#ask').hidden || ['#dateDlg', '#exportDlg', '#importDlg', '#propDlg'].some(d => $(d) && !$(d).hidden)) return;
+  if (dir < 0 && !$('#viewer').hidden) { if (V.full) viewerFull(false); closeViewer(); render(!G.spacer); return; }
+  if (dir < 0 && !$('#settings').hidden) { closeSettings(); return; }
+  if (!$('#viewer').hidden || !$('#settings').hidden) return;
+  const from = dir < 0 ? S.back : S.fwd, to = dir < 0 ? S.fwd : S.back;
+  let h;
+  while ((h = from.pop()) && !historyOk(h));
+  if (!h) return;
+  to.push({ view: S.view, arg: S.arg, scroll: $('#content').scrollTop, search: S.search });
+  if ((h.search || '') !== S.search) { S.search = h.search || ''; $('#search').value = S.search; }
+  navigate(h.view, h.arg, false, h.scroll);
+}
+const goBack = () => goHistory(-1), goForward = () => goHistory(1);
+// マウスの「戻る」(button 3)・「進む」(button 4)。WebView2 自身のページ移動は止める
+for (const ev of ['mousedown', 'auxclick']) window.addEventListener(ev, e => { if (e.button === 3 || e.button === 4) e.preventDefault(); }, true);
+window.addEventListener('mouseup', e => {
+  if (e.button !== 3 && e.button !== 4) return;
+  e.preventDefault();
+  $('#menu').hidden = true;
+  e.button === 3 ? goBack() : goForward();
+}, true);
+document.addEventListener('keydown', e => {
+  const alt = e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight');
+  const bs = e.key === 'Backspace' && !e.altKey && !e.ctrlKey && !e.metaKey;
+  if (!alt && !bs) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  e.preventDefault(); e.stopPropagation();
+  e.key === 'ArrowRight' ? goForward() : goBack();
+}, true);
 
 // テレビ（DLNA）にも隠したもの・非表示を見せている時間：上に出しっぱなしにする
 let dlnaEnd = 0;
@@ -845,6 +895,7 @@ async function showItem() {
     }
   }
   vcBind();
+  castFollow(m);
   if (V.info) drawInfo();
   // 次の写真（と前の写真）を先に読んでおく
   for (const d of [1, -1, 2]) { const n = S.list[V.i + d]; if (n && !n.video) preload(bigUrl(n)); }
@@ -950,7 +1001,7 @@ function vcBind() {
   v.controls = false;
   v.loop = VC.loop && !V.slide;
   v.playbackRate = VC.rate;
-  v.volume = Math.min(1, Math.max(0, VC.vol)); v.muted = V.slide && SS.mute ? true : VC.muted;   // スライドショーの動画は音を消す（選んだとき）
+  v.volume = Math.min(1, Math.max(0, VC.vol)); v.muted = S.cast || (V.slide && SS.mute) ? true : VC.muted;   // スライドショーの動画は音を消す（選んだとき）。テレビに出しているときは音はテレビから
   if (!v.dataset.vc) {
     v.dataset.vc = '1';
     ['timeupdate', 'play', 'pause', 'loadedmetadata', 'durationchange', 'volumechange', 'ratechange'].forEach(ev => v.addEventListener(ev, () => { if (v === vcVideo()) vcDraw(); }));
@@ -1080,7 +1131,7 @@ $('#viewer').addEventListener('click', async e => {
   if (st && m && m.id >= 0) { const n = +st.dataset.vstar; setRating([m.id], m.rating === n ? 0 : n); return; }
   const a = e.target.closest('[data-va]')?.dataset.va;
   if (!a || !m) return;
-  if (m.id < 0 && !['close', 'prev', 'next', 'slide', 'info', 'open', 'reveal', 'pip', 'full'].includes(a)) return;   // ライブラリの外：見るだけ
+  if (m.id < 0 && !['close', 'prev', 'next', 'slide', 'info', 'open', 'reveal', 'pip', 'full', 'cast'].includes(a)) return;   // ライブラリの外：見るだけ
   if (a === 'close') closeViewer();
   else if (a === 'prev') next(-1);
   else if (a === 'next') next(1);
@@ -1095,6 +1146,7 @@ $('#viewer').addEventListener('click', async e => {
   else if (a === 'date') openDate([m.id]);
   else if (a === 'cut') cutOpen();
   else if (a === 'pip') pipToggle();
+  else if (a === 'cast') castMenu(e.target.closest('button'));
   else if (a === 'more') { const r = e.target.getBoundingClientRect(); showMenu(r.left - 150, r.bottom + 4, [
     { label: 'ラベルを付ける…', fn: () => addLabel([m.id]) },
     { label: 'アルバムへ…', fn: () => albumMenu([m.id], r.left - 150, r.bottom + 4) },
@@ -1226,12 +1278,187 @@ async function drawSettings() {
   if (st.folders.some(f => off.has(f.toLowerCase()))) $('#folderList').insertAdjacentHTML('beforeend', '<p class="muted small">見つからないフォルダの写真・動画は、★・ラベル・アルバムを消さずに残してあります（一覧には出しません）。外付けのドライブならつないでから「読み込み直す」、場所が変わったなら「場所を付け替える」。</p>');
   if (st.folders_hidden) $('#folderList').insertAdjacentHTML('beforeend', `<p class="muted small">ほかに${st.folders_hidden}個（隠しているので出していません。「隠すフォルダ」で「いまだけ見せる」と出ます）</p>`);
   $('#folderPath').hidden = $('#btnAddPath').hidden = st.pick;
+  drawWatch(st.watch);
   drawLan(await api('/api/lan'));
   drawPriv();
   drawMcp();
   drawFreg();
+  drawObs();
   drawTools();
 }
+// ---------- 新しい版があるか（GitHub の Releases に聞く。β 版もプレリリースとして出すので、一覧から下書きでない最新のものを） ----------
+const verNum = v => String(v || '').split('.').map(n => parseInt(n, 10) || 0);
+const verNewer = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+async function fetchLatest() {
+  const r = await fetch('https://api.github.com/repos/donnma777/kasane-media/releases?per_page=10', { headers: { Accept: 'application/vnd.github+json' } });
+  if (!r.ok) throw new Error(`GitHub：${r.status}`);
+  const rel = (await r.json()).filter(x => !x.draft && /^v?\d+\.\d+/.test(x.tag_name || ''))
+    .sort((a, b) => verNewer(String(a.tag_name).replace(/^v/, ''), String(b.tag_name).replace(/^v/, '')) ? -1 : 1)[0];
+  if (!rel) return { latest: '' };
+  // ZIP を直接落とすリンク（リリースのページには、Kasane.exe の入っていない「Source code」も並んでいてまぎらわしいので）
+  const zip = (rel.assets || []).find(a => /^Kasane-[\d.]+-win64\.zip$/.test(a.name)) || (rel.assets || []).find(a => /win64\.zip$/.test(a.name));
+  return { latest: String(rel.tag_name || '').replace(/^v/, ''), page: rel.html_url || '', zip: zip ? zip.browser_download_url : '', zipName: zip ? zip.name : '', pre: !!rel.prerelease };
+}
+function saveLatest(u) { localStorage.setItem('ks.updateInfo', JSON.stringify(u)); localStorage.setItem('ks.updateAt', String(Date.now())); }
+$('#btnUpdateCheck').onclick = async () => {
+  const out = $('#updateResult');
+  out.textContent = '確認しています…';
+  try {
+    const u = await fetchLatest(); saveLatest(u);
+    out.innerHTML = u.latest && verNewer(u.latest, S.version || '0')
+      ? `新しいバージョン <b>${esc(u.latest)}</b> があります。${u.zip ? `<a href="${esc(u.zip)}" target="_blank" rel="noopener">${esc(u.zipName)} をダウンロード ↓</a>（Kasane を終了して、同じ場所に上書きで展開）・<a href="${esc(u.page)}" target="_blank" rel="noopener">更新内容 ↗</a>` : `<a href="${esc(u.page)}" target="_blank" rel="noopener">ダウンロード ↗</a>（同じ場所に上書きで展開）`}`
+      : `最新のバージョンです（${esc(S.version || u.latest)}）`;
+    showUpdateNote(u);
+  } catch (e) { out.textContent = '確認できませんでした：' + e.message; }
+};
+// 起動したときに確かめる（1 日 1 回まで。そのあいだは前の答えを使う）。新しい版があれば左下に出す。✕ でその版は出さない
+$('#updateAuto').checked = localStorage.getItem('ks.updateAuto') !== '0';
+$('#updateAuto').onchange = e => { localStorage.setItem('ks.updateAuto', e.target.checked ? '1' : '0'); if (!e.target.checked) $('#updateNote').hidden = true; };
+function showUpdateNote(u) {
+  const el = $('#updateNote');
+  if (!u || !u.latest || !S.version || !verNewer(u.latest, S.version) || localStorage.getItem('ks.updateSkip') === u.latest || localStorage.getItem('ks.updateAuto') === '0') { el.hidden = true; return; }
+  el.innerHTML = `<b>アップデートがあります（${esc(u.latest)}）</b>
+    <div class="row">${u.zip ? `<a class="btn" href="${esc(u.zip)}" target="_blank" rel="noopener" title="${esc(u.zipName)}。Kasane を終了して、同じ場所に上書きで展開してください">ダウンロード ↓</a>` : ''}
+      <a href="${esc(u.page)}" target="_blank" rel="noopener">更新内容</a><button class="ghost" data-skip title="このバージョンはもう知らせない">✕</button></div>`;
+  el.hidden = false;
+  el.querySelector('[data-skip]').onclick = () => { localStorage.setItem('ks.updateSkip', u.latest); el.hidden = true; };
+}
+async function autoUpdateCheck() {
+  if (localStorage.getItem('ks.updateAuto') === '0') return;
+  for (let n = 0; !S.version && n < 20; n++) await new Promise(r => setTimeout(r, 500));   // 版を読み終えるまで
+  if (!S.version) return;
+  let u = null;
+  try { u = JSON.parse(localStorage.getItem('ks.updateInfo') || 'null'); } catch { /* 壊れていれば聞き直す */ }
+  if (!u || Date.now() - (+localStorage.getItem('ks.updateAt') || 0) > 20 * 3600 * 1000) {
+    try { u = await fetchLatest(); saveLatest(u); }
+    catch { return; }   // つながらないときは黙っておく
+  }
+  showUpdateNote(u);
+}
+setTimeout(autoUpdateCheck, window.KS_UPDATE_DELAY ?? 5000);
+// ---------- テレビに出す（Google Cast：Chromecast・Google TV・Nest Hub など） ----------
+// 大きく見る画面で選ぶと、いま見ているものをテレビに出す。前・次・スライドショーでもテレビが一緒に替わる
+S.cast = null;   // つないでいる機器 {name, …}
+async function castMenu(btn) {
+  const r = btn.getBoundingClientRect(), x = r.left - 160, y = r.bottom + 4;
+  if (S.cast) {
+    showMenu(x, y, [{ label: `📺 ${S.cast.name} に出しています`, fn: () => {} }, { sep: true },
+      { label: 'いまのものをもう一度送る', fn: () => castFollow(S.list[V.i], true) },
+      { label: 'テレビに出すのをやめる', fn: castStop }]);
+    return;
+  }
+  toast('テレビを探しています…');
+  let devs;
+  try { devs = (await api('/api/cast/discover', {})).devices; } catch (e) { toast(e.message, true); return; }
+  if (!devs.length) { toast('テレビが見つかりませんでした。同じ Wi-Fi につながっているか、テレビの電源が入っているか確かめてください', true); return; }
+  $('#toast').hidden = true;
+  showMenu(x, y, devs.map(d => ({ label: `📺 ${d.name}${d.model ? `（${d.model}）` : ''}`, fn: () => castStart(d) })));
+}
+async function castStart(d) {
+  const m = S.list[V.i];
+  toast(`${d.name} につないでいます…`);
+  try { await api('/api/cast/connect', { device: d }); } catch (e) { toast(e.message, true); return; }
+  S.cast = { name: d.name }; S.castCur = null;
+  drawCast();
+  await castFollow(m, true);
+  castWatch();
+}
+async function castStop() {
+  S.cast = null; S.castCur = null; drawCast();
+  try { await api('/api/cast/disconnect', {}); } catch { }
+  const v = vcVideo(); if (v) v.muted = VC.muted;
+  toast('テレビに出すのをやめました');
+}
+function drawCast() {
+  const b = $('#vCast');
+  b.classList.toggle('on', !!S.cast);
+  b.textContent = S.cast ? `📺 ${S.cast.name}` : '📺';
+  b.title = S.cast ? `${S.cast.name} に出しています（押すとやめる・送り直す）` : 'テレビに出す（Chromecast・Google TV など）';
+}
+let castT = 0;
+function castFollow(m, now = false) {
+  if (!S.cast || !m) return;
+  const v = m.video ? vcVideo() : null;
+  if (v) { v.muted = true; castBindVideo(v, m); }   // 音はテレビから
+  if (S.castCur === m.id && !now) return;
+  clearTimeout(castT);
+  return new Promise(res => { castT = setTimeout(async () => {   // 続けて送ったら最後のものだけ
+    if (!S.cast || S.list[V.i] !== m) return res();
+    if (m.id < 0) { toast('ライブラリの外のファイルはテレビに出せません', true); return res(); }
+    S.castCur = m.id;
+    try { await api('/api/cast/show', { id: m.id }); } catch (e) { toast(e.message, true); }
+    res();
+  }, now ? 0 : 250); });
+}
+// パソコンで動画を止めた・動かした・飛ばした：テレビも同じように
+function castBindVideo(v, m) {
+  if (v._castBound) return;
+  v._castBound = true;
+  const send = (action, value) => { if (S.cast && S.castCur === m.id) api('/api/cast/control', { action, value }).catch(() => { }); };
+  v.addEventListener('pause', () => { if (!v.ended) send('PAUSE'); });
+  v.addEventListener('play', () => send('PLAY'));
+  v.addEventListener('seeked', () => send('SEEK', v.currentTime));
+}
+// つながりが切れていないか（テレビでほかのものを流した・電源を切った）
+let castWT = 0;
+function castWatch() {
+  clearTimeout(castWT);
+  castWT = setTimeout(async () => {
+    if (!S.cast) return;
+    try {
+      const st = await api('/api/cast');
+      if (!st.connected) { S.cast = null; S.castCur = null; drawCast(); toast('テレビとのつながりが切れました', true); return; }
+      if (st.error && st.error !== S.castErr) { S.castErr = st.error; toast(st.error, true); }
+    } catch { }
+    castWatch();
+  }, 5000);
+}
+// ---------- 配信（OBS）：ブラウザソースの URL を作る（見た目はこの PC に覚える） ----------
+const OBS_KEYS = ['Src', 'Album', 'Label', 'Sec', 'Order', 'Fit', 'Bg', 'Cap', 'Place', 'Pos', 'Zoom', 'Video', 'Sound', 'Vmax', 'Caps'];
+const OBS_DEF = { Src: 'all', Sec: '8', Order: 'shuffle', Fit: 'contain', Bg: 'blur', Cap: 'none', Pos: 'left', Vmax: '0' };
+function obsConf() { try { return { ...OBS_DEF, ...JSON.parse(localStorage.getItem('ks.obs') || '{}') }; } catch { return { ...OBS_DEF }; } }
+function obsUrl(c) {
+  const q = new URLSearchParams({ src: c.Src, sec: c.Sec, order: c.Order, fit: c.Fit, bg: c.Bg, cap: c.Cap });
+  if (c.Src === 'album' && c.Album) q.set('album', c.Album);
+  if (c.Src === 'label' && c.Label) q.set('label', c.Label);
+  if (c.Cap !== 'none' && c.Place) q.set('place', '1');
+  if (c.Cap !== 'none' && c.Pos === 'right') q.set('pos', 'right');
+  if (c.Zoom) q.set('zoom', '1');
+  if (c.Video) { q.set('video', '1'); if (c.Sound) q.set('sound', '1'); if (+c.Vmax) q.set('vmax', c.Vmax); }
+  if (c.Caps) q.set('caps', '1');
+  return `${location.origin}/obs?${q}`;
+}
+async function drawObs() {
+  const c = obsConf();
+  $('#obsAlbum').innerHTML = S.albums.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('') || '<option value="">（アルバムがありません）</option>';
+  $('#obsLabel').innerHTML = (S.labelNames || []).map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('') || '<option value="">（ラベルがありません）</option>';
+  for (const k of OBS_KEYS) { const el = $('#obs' + k); if (el.type === 'checkbox') el.checked = !!c[k]; else if (c[k] != null && [...el.options].some(o => o.value === String(c[k]))) el.value = String(c[k]); }
+  $('#obsAlbum').hidden = c.Src !== 'album'; $('#obsLabel').hidden = c.Src !== 'label';
+  $('#obsVidRow').hidden = !c.Video;
+  $('#obsPlace').closest('label').hidden = $('#obsPos').hidden = c.Cap === 'none';
+  const u = obsUrl({ ...c, Album: $('#obsAlbum').value, Label: $('#obsLabel').value });
+  $('#obsUrl').value = u; $('#obsTry').href = u;
+  try {
+    const r = await api('/api/obs/list?' + new URL(u).searchParams);
+    const nv = r.items.filter(x => x.v).length;
+    $('#obsCount').textContent = r.items.length ? `いまの設定で流れるもの：${r.items.length.toLocaleString()}件${nv ? `（動画 ${nv}）` : ''}` : 'いまの設定で流れるものがありません。';
+  } catch { $('#obsCount').textContent = ''; }
+}
+for (const k of OBS_KEYS) $('#obs' + k).onchange = e => {
+  const c = obsConf();
+  c[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+  if (k === 'Src') { c.Album = $('#obsAlbum').value; c.Label = $('#obsLabel').value; }
+  localStorage.setItem('ks.obs', JSON.stringify(c));
+  drawObs();
+};
+$('#obsCopy').onclick = () => navigator.clipboard.writeText($('#obsUrl').value).then(() => toast('URL をコピーしました。OBS のブラウザソースに貼ってください'), () => { $('#obsUrl').select(); toast('コピーできませんでした。URL を選んだので Ctrl+C で', true); });
+// ---------- フォルダの見張り ----------
+function drawWatch(w) {
+  if (!w) return;
+  $('#watchOn').checked = w.on;
+  $('#watchNote').textContent = w.on ? (w.watching ? 'エクスプローラーやほかのアプリで写真を入れても、「読み込み直す」を押さなくても出てきます。' : '見張れるフォルダがありません（見つからないフォルダは、つなげば見張ります）。') : 'オフのときは、開いたときと「読み込み直す」を押したときだけ読み込みます。';
+}
+$('#watchOn').onchange = async e => { try { const w = await api('/api/watch', { on: e.target.checked }); drawWatch(w); } catch (er) { toast(er.message, true); } };
 // ---------- 便利機能：サインインしたら開く・デスクトップの背景・スライドショー ----------
 async function drawTools() {
   $('#ssSec').value = String(SS.sec); $('#ssVideo').value = SS.video; $('#ssMute').checked = SS.mute;
@@ -1940,6 +2167,56 @@ $('#viewActions').addEventListener('click', async e => {
     if (await ask(`アルバム「${al.name}」を消しますか？（中の写真・動画はそのまま）`, '消す') && await albumAct({ action: 'delete' }, 'アルバムを消しました')) navigate('albums');
   }
 });
+// ---------- 外へドラッグ（アプリの窓のとき）：デスクトップ・エクスプローラー・LINE などへコピー ----------
+// 選んでいるものをつかめば、選んでいるもの全部。アルバムの中は並べ替えなので、窓の外まで引っぱったときだけ外へ
+let outDrag = null;
+const outIds = i => { const m = S.list[i]; return (m && S.sel.has(m.id) ? S.list.filter(x => S.sel.has(x.id)).map(x => x.id) : m ? [m.id] : []).filter(id => id >= 0); };
+function dragOut(i) {
+  const ids = outIds(i);
+  if (!ids.length) return;
+  S.dragOut = true; S.dragEnd = Date.now();
+  api('/api/drag-out', { ids }).then(r => { if (!r.ok) S.dragOut = false; }).catch(() => { S.dragOut = false; });
+}
+$('#content').addEventListener('pointerdown', e => {
+  if (!S.app || e.button !== 0 || e.target.closest('[data-ck], [data-gsel]')) return;
+  if (S.view === 'album' && !S.search) return;
+  const cell = e.target.closest('.spacer > .cell');
+  if (cell) outDrag = { i: +cell.dataset.i, x: e.clientX, y: e.clientY };
+});
+document.addEventListener('pointermove', e => {
+  if (S.dragOut && !e.buttons) { S.dragOut = false; S.dragEnd = Date.now(); }
+  if (!outDrag) return;
+  if (!e.buttons) { outDrag = null; return; }
+  if (Math.hypot(e.clientX - outDrag.x, e.clientY - outDrag.y) < 8) return;
+  const i = outDrag.i; outDrag = null;
+  dragOut(i);
+});
+document.addEventListener('pointerup', () => { outDrag = null; });
+// エクスプローラーから落とす：アプリの窓なら取り込む（場所はアプリが受け取って、取り込みの画面を開く）
+let dropHintT;
+function dropHint(on) { $('#dropHint').hidden = !on; clearTimeout(dropHintT); if (on) dropHintT = setTimeout(() => { $('#dropHint').hidden = true; }, 400); }
+document.addEventListener('dragover', e => {
+  if (S.dragOut) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; return; }   // 自分の写真を窓の中に落としても何もしない
+  if (!e.dataTransfer?.types?.includes('Files')) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = S.app ? 'copy' : 'none';
+  if (S.app) dropHint(true);
+});
+document.addEventListener('drop', e => {
+  if (!e.dataTransfer?.types?.includes('Files') && !S.dragOut) return;
+  e.preventDefault(); dropHint(false);
+  if (!S.app && !S.dragOut) toast('落として取り込むのは、Kasane のアプリの窓だけです', true);
+});
+// 選んでいる写真・動画を Ctrl+C でコピー（エクスプローラーで Ctrl+V。文字を選んでいるとき・打つ欄では、ふつうのコピー）
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.code !== 'KeyC' || !S.app) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]') || String(getSelection())) return;
+  const ids = !$('#viewer').hidden ? [S.list[V.i]?.id].filter(id => id >= 0) : $('#settings').hidden ? S.list.filter(x => S.sel.has(x.id)).map(x => x.id).filter(id => id >= 0) : [];
+  if (!ids.length) return;
+  e.preventDefault();
+  api('/api/clipboard-files', { ids }).then(r => { if (r.ok) toast(`${r.n}件をコピーしました（エクスプローラーなどで Ctrl+V）`); }).catch(er => toast(er.message, true));
+});
+
 // アルバムの中はドラッグで並べ替え（選んでいるものはまとめて動かす）
 let drag = null;
 $('#content').addEventListener('pointerdown', e => {
@@ -1949,6 +2226,12 @@ $('#content').addEventListener('pointerdown', e => {
 });
 document.addEventListener('pointermove', e => {
   if (!drag) return;
+  if (drag.on && S.app && (e.clientX < 0 || e.clientY < 0 || e.clientX >= innerWidth || e.clientY >= innerHeight)) {   // 窓の外へ：外へのドラッグに切り替える
+    const d = drag; drag = null;
+    d.mark.remove(); d.el.classList.remove('dragging'); S.dragging = false;
+    dragOut(d.i);
+    return;
+  }
   if (!drag.on) {
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8) return;
     drag.on = true; S.dragging = true;
@@ -2109,18 +2392,26 @@ function openExport(ids) {
 }
 
 // ---------- スマホから取り込む ----------
-async function openImport() {
+async function openImport(pre = null) {
+  if (pre && S.importWatch) { toast('取り込みの途中です。終わってからもう一度落としてください', true); return; }
+  const drop = pre === 'DROP';
+  $('#impTitle').textContent = drop ? '落としたものを取り込む' : 'スマホから取り込む';
+  $('#impLead').textContent = drop ? '落とした写真・動画（フォルダなら中を全部）を、撮った日のフォルダへコピーします。元のファイルはそのまま残ります。ライブラリにもうあるもの（名前が違っても中身が同じもの）は飛ばします。'
+    : 'USB でつないだスマホ・SD カードの写真・動画を、撮った日のフォルダへコピーします。スマホの中は変えません。一度取り込んだものと、名前が違っても中身が同じものがもうあれば飛ばします。';
+  $('#impPhoneNote').hidden = drop;
   $('#importDlg').hidden = false;
   $('#impPlan').hidden = true; $('#impYes').hidden = true; $('#impProg').hidden = true;
-  await drawSources();
+  await drawSources(pre);
+  if (drop && $('[name=impSrc]:checked')?.value === 'DROP') $('#impScan').click();
 }
-async function drawSources() {
+async function drawSources(pre = null) {
   $('#impSources').innerHTML = '<p class="muted">探しています…</p>';
   let r;
   try { r = await api('/api/import/sources'); } catch (e) { toast(e.message, true); return; }
   S.impSrcs = r.list;
   S.impDest = r.dest; $('#impPattern').value = r.pattern; $('#impDest').textContent = r.dest;
-  $('#impSources').innerHTML = (r.list.map((s, i) => `<label class="src"><input type="radio" name="impSrc" value="${esc(s.id)}"${i ? '' : ' checked'}> ${esc(s.label)}</label>`).join('')
+  const on = r.list.some(s => s.id === pre) ? pre : r.list[0]?.id;
+  $('#impSources').innerHTML = (r.list.map(s => `<label class="src"><input type="radio" name="impSrc" value="${esc(s.id)}"${s.id === on ? ' checked' : ''}> ${esc(s.label)}</label>`).join('')
     || '<p class="muted">スマホ・SD カードが見つかりません。USB でつないで「探し直す」を押してください。</p>')
     + r.waiting.map(n => `<p class="muted">「${esc(n)}」は中が見えません。スマホのロックを外して、USB の使い方を「ファイル転送」（iPhone は「信頼」）にしてください。</p>`).join('');
   $('#impScan').disabled = !r.list.length;
@@ -2129,12 +2420,15 @@ async function drawSources() {
 // 取り込み元（スマホ・SD カード）ごとに覚えた入れ方を出す
 function impUseConf() {
   const s = (S.impSrcs || []).find(x => x.id === $('[name=impSrc]:checked')?.value);
+  $('#impDirsRow').hidden = !(s?.dirs?.length);
+  if (s?.dirs?.length) $('#impAddDirs').textContent = `コピーせずに、${s.dirs.length > 1 ? `この ${s.dirs.length} つのフォルダ` : 'このフォルダ'}をそのまま読み込むフォルダに足す`;
   if (!s) return;
   const c = s.conf;
   S.impDest = c.dest; S.impVidDest = c.video_dest || '';
   $('#impDest').textContent = c.dest; $('#impPattern').value = c.pattern;
   $('#impVidOn').checked = !!c.video_dest; $('#impVidRow').hidden = !c.video_dest; $('#impVidDest').textContent = c.video_dest || '';
-  $('#impConfNote').textContent = c.saved ? `「${s.label}」で前に使った入れ方です。変えると、次からはその入れ方になります。` : `ここで決めた入れ方を「${s.label}」用に覚えます。`;
+  const nm = s.id === 'DROP' ? '落としたもの' : s.label;
+  $('#impConfNote').textContent = c.saved ? `「${nm}」で前に使った入れ方です。変えると、次からはその入れ方になります。` : `ここで決めた入れ方を「${nm}」用に覚えます。`;
 }
 $('#impSources').onchange = impUseConf;
 async function impPickDir(cur) {
@@ -2152,7 +2446,12 @@ $('#impVidOn').onchange = async e => {
   $('#impVidRow').hidden = !e.target.checked;
 };
 $('#impVidPick').onclick = async () => { const v = await impPickDir(S.impVidDest); if (v) { S.impVidDest = v; $('#impVidDest').textContent = v; } };
-$('#btnImport').onclick = openImport;
+$('#btnImport').onclick = () => openImport();
+$('#impAddDirs').onclick = async () => {
+  try { await api('/api/import/add-folders', {}); } catch (e) { toast(e.message, true); return; }
+  $('#importDlg').hidden = true;
+  toast('読み込むフォルダに足しました（コピーはしていません）');
+};
 $('#impRefresh').onclick = drawSources;
 $('#impNo').onclick = () => { $('#importDlg').hidden = true; };
 $('#impScan').onclick = async () => {
@@ -2282,7 +2581,9 @@ let lastLoad = 0;
 async function poll() {
   let st;
   try { st = await api('/api/status'); } catch { return; }
-  S.canPick = st.pick;
+  S.canPick = st.pick; S.version = st.version; S.app = !!st.app;
+  if (S.dropSeen === undefined) S.dropSeen = st.drop;
+  else if (st.drop > S.dropSeen) { S.dropSeen = st.drop; openImport('DROP'); }
   const sc = st.scan, th = st.thumbs;
   let html = '';
   if (sc.running) {

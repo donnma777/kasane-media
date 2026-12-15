@@ -23,8 +23,11 @@ input:focus, select:focus { outline: 1px solid var(--accent); }
 .brand { display: flex; align-items: center; gap: 8px; padding: 4px 10px 14px; font-weight: 700; font-size: 17px; letter-spacing: .03em; }
 .brand img { width: 26px; height: 26px; }
 #nav, #labelNav, #albumNav { display: flex; flex-direction: column; gap: 1px; }
-#albumNav { overflow-y: auto; max-height: 28vh; flex: none; }
-#labelNav { overflow-y: auto; min-height: 0; flex: 1; }
+#albumNav { overflow-y: auto; max-height: 28vh; flex: 0 1 auto; min-height: 38px; }   /* 低い窓では縮めて、下の「設定」を押し出さない */
+#labelNav { overflow-y: auto; min-height: 38px; flex: 1 1 0; }
+#albumNav:empty, #labelNav:empty { min-height: 0; }
+.side { overflow: hidden auto; scrollbar-width: thin; }   /* それでも入りきらないときはサイドバーごと動かせる */
+.side-foot { flex: none; }
 #nav button, #labelNav button, #albumNav button { text-align: left; background: transparent; padding: 7px 10px; display: flex; justify-content: space-between; gap: 6px; }
 #nav button:hover, #labelNav button:hover, #albumNav button:hover { background: var(--bg3); }
 #nav button.on, #labelNav button.on, #albumNav button.on { background: var(--sel); color: #fff; }
@@ -350,3 +353,26 @@ button.tiny { padding: 1px 6px; font-size: 12px; }
 .wp-for { font-weight: 600; margin: 6px 0 2px; }
 .wp-opts { margin-left: 0; }
 #wpStat { white-space: pre-line; }
+
+/* 新しい版のお知らせ（左下） */
+.update-note { margin: 0 2px; padding: 8px 10px; border-radius: 8px; background: #7c8cff1f; border: 1px solid #7c8cff55; font-size: 12px; }
+.update-note { position: relative; padding-right: 26px; }
+.update-note .row { margin-top: 6px; gap: 10px; flex-wrap: wrap; display: flex; align-items: center; }
+.update-note a { white-space: nowrap; color: var(--accent); }
+.update-note .btn { padding: 3px 10px; border-radius: 6px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }
+.update-note button { padding: 0 6px; position: absolute; top: 4px; right: 4px; }
+
+/* エクスプローラーから落とすとき */
+.drop-hint { position: fixed; inset: 10px; z-index: 90; border: 3px dashed var(--accent); border-radius: 14px; background: #121318cc; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.drop-hint div { display: flex; flex-direction: column; gap: 6px; text-align: center; }
+.drop-hint b { font-size: 22px; }
+.drop-hint span { color: var(--muted); }
+
+/* 配信（OBS） */
+a.btn { display: inline-flex; align-items: center; padding: 6px 12px; border-radius: 6px; text-decoration: none; color: var(--text); background: var(--bg3); white-space: nowrap; }
+a.btn:hover { background: var(--line); }
+.obs-set .row > span:not(.sp) { color: var(--muted); }
+#obsUrl { min-width: 280px; font-size: 12px; }
+
+/* テレビに出しているとき */
+#vCast.on { background: var(--accent); color: #fff; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
