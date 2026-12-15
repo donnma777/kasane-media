@@ -30,6 +30,7 @@ if __name__ == '__main__':   # エクスプローラーから開いたとき、�
 import webview  # noqa: E402
 
 import server  # noqa: E402
+import tray  # noqa: E402
 
 
 def message(text):
@@ -219,22 +220,43 @@ def main():
         server.open_paths(paths)   # 画面ができたら、画面のほうから取りに来る
 
     st = load_state()
+    quiet = startup and bool(server.lib.get_setting('autostart_minimized', False))   # サインインのとき、選んでいれば開かずにしまっておく
+    to_tray = lambda: bool(server.lib.get_setting('tray_close', True))
     win = webview.create_window(
         'Kasane', server.URL,
         width=st.get('width', 1280), height=st.get('height', 820),
         x=st.get('x'), y=st.get('y'), min_size=(820, 520),
         background_color='#121318', text_select=False,
-        minimized=startup and bool(server.lib.get_setting('autostart_minimized', False)))   # サインインのときは、選んでいれば最小化で
+        hidden=quiet and to_tray(), minimized=quiet and not to_tray())   # トレイを使うならトレイに、使わないなら最小化で
+
+    def first_hide():
+        if not server.lib.get_setting('tray_told', False):
+            server.lib.set_setting('tray_told', True)
+            tr.notify('タスクトレイにしまいました。デスクトップの背景はこのまま替わります。終わるときは、ここを右クリック →「終了」')
+
+    def tray_menu():
+        w = server.WALL.conf()
+        return [('Kasane を開く', tr.open, {'bold': True}), None,
+                ('次の背景にする', lambda: server.WALL.set({'now': True}), {'enabled': w['on']}),
+                ('デスクトップの背景を替える', lambda: server.WALL.set({'on': not server.WALL.conf()['on']}), {'checked': w['on']})]
+    tr = tray.Tray(win, 'Kasane', ICON, tray_menu, close_to_tray=to_tray, on_first_hide=first_hide)
+
+    def on_closing():
+        if tr.on_closing() is False:   # トレイにしまった（閉じない）
+            return False
+        save_state(win)
     server.hooks['pick_folder'] = lambda: pick_folder(win)
-    server.hooks['focus'] = lambda: focus(win)
+    server.hooks['focus'] = tr.open   # トレイにしまってあっても出す
     server.hooks['save_file'] = lambda filename: save_file(win, filename)
     server.hooks['minimize'] = lambda: (set_fullscreen(win, False), win.minimize())
     server.hooks['fullscreen'] = lambda on: set_fullscreen(win, on)
     server.hooks['clear_cache'] = lambda: clear_cache(win)
     win.events.minimized += lambda: server.on_minimized()
     win.events.shown += lambda: setup_window(win)
-    win.events.closing += lambda: save_state(win)
+    win.events.shown += tr.start
+    win.events.closing += on_closing
     webview.start(gui='edgechromium', private_mode=False, storage_path=os.path.join(DATA, 'webview'))
+    tr.dispose()
     server.WALL.shutdown()   # アイコンの後ろの窓を止める（ZIP 版は最後に os._exit するので atexit は動かない）
     httpd.shutdown()
 

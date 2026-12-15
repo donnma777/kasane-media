@@ -1240,6 +1240,7 @@ async function drawTools() {
     $('#autoOn').checked = a.on; $('#autoMin').checked = a.minimized; $('#autoMin').disabled = !a.on;
     $('#autoNote').textContent = (a.stale ? 'ショートカットの行き先がこの Kasane と違います（オンにし直すと直ります）。' : '') + 'Windows の「設定 → アプリ → スタートアップ」にも出るので、そちらからも止められます。';
   } catch { }
+  try { $('#trayClose').checked = (await api('/api/tray')).close; } catch { }
   try { drawWall(await api('/api/wallpaper')); } catch { }
 }
 const WP = { sel: null, w: null, t: 0 };
@@ -1303,6 +1304,10 @@ async function setAuto(body) {
   drawTools();
 }
 $('#autoOn').onchange = e => setAuto({ on: e.target.checked });
+$('#trayClose').onchange = async e => {
+  try { e.target.checked = (await api('/api/tray', { close: e.target.checked })).close; toast(e.target.checked ? '✕ で閉じたらタスクトレイにしまいます' : '✕ で閉じたら終わります'); }
+  catch (er) { toast(er.message, true); }
+};
 $('#autoMin').onchange = e => setAuto({ minimized: e.target.checked });
 $('#wpOn').onchange = async e => {
   const on = e.target.checked;

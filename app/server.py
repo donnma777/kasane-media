@@ -800,6 +800,8 @@ class Handler(BaseHTTPRequestHandler):
             if not p:
                 raise ApiError(404, 'ありません')
             return self._file(p, 'image/jpeg', 'max-age=86400, immutable')
+        if path == '/api/tray':
+            return self._json({'close': bool(lib.get_setting('tray_close', True))})
         if path == '/api/autostart':
             import autostart
             return self._json({**autostart.status(), 'minimized': bool(lib.get_setting('autostart_minimized', False))})
@@ -1002,6 +1004,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/desk/hello':
             WALL.desk_hello(str(b.get('mon') or ''), b)
             return self._json({'ok': True})
+        if path == '/api/tray':   # ✕ で閉じたらタスクトレイにしまう
+            if 'close' in b:
+                lib.set_setting('tray_close', bool(b['close']))
+            return self._json({'close': bool(lib.get_setting('tray_close', True))})
         if path == '/api/autostart':
             import autostart
             if 'minimized' in b:
