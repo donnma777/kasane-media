@@ -241,6 +241,7 @@
     <h3>バックアップ</h3>
     <div class="row"><span>コピー先</span><input type="text" id="bkDest" placeholder="例：E:\写真のバックアップ" style="flex:1;min-width:240px"><button id="bkPick">選ぶ…</button></div>
     <p class="muted small" id="bkDestNote"></p>
+    <div id="bkFoldersRow"><p class="muted small" style="margin:6px 0 2px">バックアップするフォルダ（外したフォルダはコピーしません。前にコピーした分はコピー先にそのまま残ります）</p><div id="bkFolders"></div></div>
     <label class="chk"><input type="checkbox" id="bkMirror"> 元で消したファイルは、コピー先からも消す（すぐは消さず、コピー先の「_消したもの」フォルダへ移す）</label>
     <label class="chk" id="bkPrivRow"><input type="checkbox" id="bkPriv"> 隠すフォルダも入れる（コピー先では隠れずに、ふつうに見えます）</label>
     <label class="chk"><input type="checkbox" id="bkAuto"> コピー先がつながっていれば、1 日 1 回 自動でバックアップする（Kasane を開いているあいだ）</label>

@@ -16,7 +16,7 @@ DATA_DIR = '_Kasane のデータ'
 TRASH_DIR = '_消したもの'
 SKIP_NAMES = {'thumbs.db', 'desktop.ini', '.ds_store'}
 CHUNK = 4 * 1024 * 1024
-DEFAULT = {'dest': '', 'mirror': False, 'priv': False, 'auto': False, 'last': None}
+DEFAULT = {'dest': '', 'mirror': False, 'priv': False, 'auto': False, 'last': None, 'skip': []}
 STATE = {'running': False, 'phase': '', 'done': 0, 'total': 0, 'bytes_done': 0, 'bytes_total': 0, 'current': '',
          'errors': [], 'error': '', 'cancel': False, 'result': None, 'auto': False}
 _lock = threading.Lock()
@@ -206,12 +206,14 @@ def _run(lib, roots, dest, exclude_dirs, mirror, on_done):
         finally:
             out.close()
         os.replace(tmp, os.path.join(dd, 'library.db'))
+        ex = [_norm(e) for e in exclude_dirs]
+        done = [(n, r) for n, r in zip(root_names(roots), roots) if not any(_norm(r).startswith(e) for e in ex)]
         with open(os.path.join(dd, 'もとの場所.txt'), 'w', encoding='utf-8') as f:
             f.write('このバックアップの中のフォルダと、もとの場所（戻すときは、もとの場所へコピーしてから Kasane で読み込みます）\n\n')
-            for name, r in zip(root_names(roots), roots):
+            for name, r in done:
                 f.write(f'{name}\t{r}\n')
         with open(os.path.join(dd, 'backup.json'), 'w', encoding='utf-8') as f:
-            json.dump({'at': time.time(), 'roots': dict(zip(root_names(roots), roots))}, f, ensure_ascii=False, indent=1)
+            json.dump({'at': time.time(), 'roots': dict(done)}, f, ensure_ascii=False, indent=1)
         res = {'at': time.time(), 'dest': dest, 'copied': len(p['copy']) - len(STATE['errors']), 'new': p['new'],
                'changed': p['changed'], 'removed': removed, 'bytes': p['bytes'], 'errors': len(STATE['errors']), 'auto': STATE['auto']}
         STATE['result'] = res

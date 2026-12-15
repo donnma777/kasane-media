@@ -293,16 +293,29 @@ def backup_status():
     c = backup_conf()
     st = {k: v for k, v in backup.STATE.items() if k != 'cancel'}
     st['errors'] = st['errors'][-20:]
+    roots = lib.folders()
+    skip = backup_skip(c)
+    folders = [{'path': r, 'on': os.path.normcase(os.path.abspath(r)) not in skip, 'ok': os.path.isdir(r)} for r in roots]
     return {**c, 'state': st, 'dest_ok': bool(c['dest']) and os.path.isdir(c['dest']), 'priv_count': len(priv_conf()['folders']),
-            'roots': len(lib.folders())}
+            'roots': sum(1 for f in folders if f['on']), 'folders': folders}
+
+
+def backup_skip(c):
+    """バックアップに入れない、読み込むフォルダ（normcase した絶対パス）"""
+    return {os.path.normcase(os.path.abspath(p)) for p in (c.get('skip') or [])}
 
 
 def backup_start(auto=False):
     c = backup_conf()
-    ex = [] if c['priv'] else priv_conf()['folders']
+    ex = [] if c['priv'] else list(priv_conf()['folders'])
     roots = lib.folders()
     if not roots:
         raise ValueError('読み込むフォルダがまだありません')
+    skip = backup_skip(c)
+    if all(os.path.normcase(os.path.abspath(r)) in skip for r in roots):
+        raise ValueError('バックアップするフォルダを 1 つ以上選んでください')
+    # 外したフォルダは、コピー先での名前がずれないよう、全部のフォルダを渡したうえで「入れない」にする
+    ex += [r for r in roots if os.path.normcase(os.path.abspath(r)) in skip]
     return backup.start(lib, roots, c['dest'], ex, c['mirror'], DATA, auto=auto)
 
 
@@ -1183,6 +1196,14 @@ class Handler(BaseHTTPRequestHandler):
             for k in ('mirror', 'priv', 'auto'):
                 if k in b:
                     c[k] = bool(b[k])
+            if 'folder' in b:   # {folder, on}：読み込むフォルダをバックアップに入れる・外す
+                f = os.path.normcase(os.path.abspath(str(b['folder'])))
+                if f not in {os.path.normcase(os.path.abspath(r)) for r in lib.folders()}:
+                    raise ApiError(400, '読み込んでいるフォルダではありません')
+                sk = [p for p in (c.get('skip') or []) if os.path.normcase(os.path.abspath(p)) != f]
+                if not b.get('on'):
+                    sk.append(str(b['folder']))
+                c['skip'] = sk
             lib.set_setting('backup', c)
             if a == 'start':
                 try:

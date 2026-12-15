@@ -1534,9 +1534,22 @@ function drawBackup(b) {
   $('#bkMirror').checked = b.mirror; $('#bkPriv').checked = b.priv; $('#bkAuto').checked = b.auto;
   $('#bkPrivRow').hidden = !b.priv_count && !b.priv;
   $('#bkPick').hidden = !S.canPick;
+  const fs = b.folders || [], fk = JSON.stringify(fs);
+  $('#bkFoldersRow').hidden = !fs.length;
+  if (BK.fk !== fk) {
+    BK.fk = fk;
+    $('#bkFolders').replaceChildren(...fs.map(f => {
+      const l = document.createElement('label'); l.className = 'chk';
+      const c = document.createElement('input'); c.type = 'checkbox'; c.checked = f.on;
+      c.onchange = () => { BK.fk = ''; setBackup({ folder: f.path, on: c.checked }); };
+      const t = document.createElement('span'); t.textContent = ' ' + f.path + (f.ok ? '' : '（いまは見つかりません）');
+      l.append(c, t); return l;
+    }));
+  }
   $('#bkDestNote').textContent = !b.dest ? '外付けの HDD・USB メモリ・NAS などのフォルダを選んでください。' : b.dest_ok ? '' : 'いまはコピー先が見つかりません（外付けのドライブならつないでください）。';
   const st = b.state, run = st.running;
   $('#bkRun').hidden = run; $('#bkCancel').hidden = !run; $('#bkRun').disabled = !b.dest_ok || !b.roots;
+  $('#bkRun').title = !b.roots && fs.length ? 'バックアップするフォルダを 1 つ以上選んでください' : '';
   $('#bkBar').hidden = !run;
   if (run) {
     if (st.phase === 'copy' && st.bytes_total) { $('#bkBar').max = st.bytes_total; $('#bkBar').value = st.bytes_done; }
