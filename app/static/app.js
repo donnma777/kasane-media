@@ -976,7 +976,7 @@ function next(d) {
   if (ni < 0 || ni >= S.list.length) { if (V.slide) stopSlide(); return; }
   V.i = ni; showItem();
 }
-// スライドショー：写真は決めた秒数、動画は最後まで・はじめの何秒か・飛ばす。動画の音は消すこともできる（設定の「便利機能」）
+// スライドショー：写真は決めた秒数、動画は最後まで・はじめの何秒か・飛ばす。動画の音は消すこともできる（設定の「背景・スライドショー」）
 const SS = { sec: +(localStorage.getItem('ks.ssSec') || 4), video: localStorage.getItem('ks.ssVideo') || 'full', mute: localStorage.getItem('ks.ssMute') === '1' };
 function slideTick() {
   const m = S.list[V.i]; if (!m) return;
@@ -1459,7 +1459,7 @@ function drawWatch(w) {
   $('#watchNote').textContent = w.on ? (w.watching ? 'エクスプローラーやほかのアプリで写真を入れても、「読み込み直す」を押さなくても出てきます。' : '見張れるフォルダがありません（見つからないフォルダは、つなげば見張ります）。') : 'オフのときは、開いたときと「読み込み直す」を押したときだけ読み込みます。';
 }
 $('#watchOn').onchange = async e => { try { const w = await api('/api/watch', { on: e.target.checked }); drawWatch(w); } catch (er) { toast(er.message, true); } };
-// ---------- 便利機能：サインインしたら開く・デスクトップの背景・スライドショー ----------
+// ---------- 起動（サインインしたら開く・タスクトレイ）・背景・スライドショー ----------
 async function drawTools() {
   $('#ssSec').value = String(SS.sec); $('#ssVideo').value = SS.video; $('#ssMute').checked = SS.mute;
   try {

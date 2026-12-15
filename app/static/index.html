@@ -124,7 +124,8 @@
       <button data-st="phone">スマホで見る</button>
       <button data-st="priv">隠すフォルダ</button>
       <button data-st="link">連携</button>
-      <button data-st="tools">便利機能</button>
+      <button data-st="tools">背景・スライドショー</button>
+      <button data-st="start">起動</button>
       <button data-st="about">このアプリについて</button>
     </nav>
     <button id="btnSetClose" class="ghost set-close" title="閉じる（Esc）">✕ 閉じる</button>
@@ -209,9 +210,6 @@
     <h3>Claude から操作</h3>
     <p class="muted">Claude（Claude Desktop・Claude Code）から、写真・動画を探したり、ラベル・★・アルバムの変更を頼んだりできます。変更は「変更案」として届き、ここで承認したものだけ反映されます。ファイルの削除・移動はできません。非表示にしたもの・隠すフォルダの中のものは、Claude には見せません。</p>
     <div id="mcpBox"></div>
-    <h3>エクスプローラーから開く</h3>
-    <p class="muted">写真・動画（たくさん選んでも）やフォルダを右クリックしたときの「プログラムから開く」と「Kasane で開く」に出します。この PC のいまのユーザーの分だけで、ダブルクリックで開くアプリは変えません。ライブラリの外のファイルも見られます（ライブラリには入れません）。Windows 11 では「Kasane で開く」は「その他のオプションを確認」の中に出ます。</p>
-    <div id="fregBox"></div>
     <h3>配信（OBS）</h3>
     <p class="muted">OBS の「ソース」→「＋」→「ブラウザ」で下の URL を貼ると、Kasane の写真・動画がスライドショーで流れます（幅 1920・高さ 1080 がおすすめ）。待ち時間の画面や、思い出の写真を流すのに。OBS とこの PC が同じときに使えます。見た目を変えたら URL を貼り直してください。</p>
     <div class="obs-set">
@@ -235,15 +233,6 @@
     </div>
   </section>
   <section data-sec="tools" hidden>
-    <h3>タスクトレイ</h3>
-    <label class="chk"><input type="checkbox" id="trayClose"> ✕ で閉じたら、終わらずにタスクトレイにしまう</label>
-    <p class="muted small">しまってあるあいだも、デスクトップの背景は替わります。トレイのアイコンを押すと開き、右クリックで「次の背景にする」「終了」などが選べます。</p>
-
-    <h3>サインインしたら開く</h3>
-    <label class="chk"><input type="checkbox" id="autoOn"> Windows にサインインしたら Kasane を開く</label>
-    <label class="chk"><input type="checkbox" id="autoMin"> そのときは窓を出さずにしまっておく（タスクトレイに。トレイを使わないときは最小化）</label>
-    <p class="muted small" id="autoNote">Windows の「設定 → アプリ → スタートアップ」にも出るので、そちらからも止められます。</p>
-
     <h3>デスクトップの背景</h3>
     <label class="chk"><input type="checkbox" id="wpOn"> Kasane の写真で、デスクトップの背景を替えていく</label>
     <div id="wpBox">
@@ -273,6 +262,20 @@
     <div class="row"><span>動画</span><select id="ssVideo"><option value="full">最後まで流す</option><option value="10">はじめの 10 秒だけ</option><option value="30">はじめの 30 秒だけ</option><option value="skip">動画は飛ばす</option></select></div>
     <label class="chk"><input type="checkbox" id="ssMute"> スライドショーの動画は音を消す</label>
     <p class="muted">写真を大きく見る画面の「▶ スライドショー」（スペースキー）で、いま並んでいる順に流します。全画面（F11）でも使えます。</p>
+  </section>
+  <section data-sec="start" hidden>
+    <h3>タスクトレイ</h3>
+    <label class="chk"><input type="checkbox" id="trayClose"> ✕ で閉じたら、終わらずにタスクトレイにしまう</label>
+    <p class="muted small">しまってあるあいだも、デスクトップの背景は替わります。トレイのアイコンを押すと開き、右クリックで「次の背景にする」「終了」などが選べます。</p>
+
+    <h3>サインインしたら開く</h3>
+    <label class="chk"><input type="checkbox" id="autoOn"> Windows にサインインしたら Kasane を開く</label>
+    <label class="chk"><input type="checkbox" id="autoMin"> そのときは窓を出さずにしまっておく（タスクトレイに。トレイを使わないときは最小化）</label>
+    <p class="muted small" id="autoNote">Windows の「設定 → アプリ → スタートアップ」にも出るので、そちらからも止められます。</p>
+
+    <h3>エクスプローラーから開く</h3>
+    <p class="muted">写真・動画（たくさん選んでも）やフォルダを右クリックしたときの「プログラムから開く」と「Kasane で開く」に出します。この PC のいまのユーザーの分だけで、ダブルクリックで開くアプリは変えません。ライブラリの外のファイルも見られます（ライブラリには入れません）。Windows 11 では「Kasane で開く」は「その他のオプションを確認」の中に出ます。</p>
+    <div id="fregBox"></div>
   </section>
   <section data-sec="about" hidden>
     <div class="about-head">
