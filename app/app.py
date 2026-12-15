@@ -235,6 +235,7 @@ def main():
     win.events.shown += lambda: setup_window(win)
     win.events.closing += lambda: save_state(win)
     webview.start(gui='edgechromium', private_mode=False, storage_path=os.path.join(DATA, 'webview'))
+    server.WALL.shutdown()   # アイコンの後ろの窓を止める（ZIP 版は最後に os._exit するので atexit は動かない）
     httpd.shutdown()
 
 

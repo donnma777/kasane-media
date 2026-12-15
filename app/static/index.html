@@ -188,13 +188,26 @@
     <h3>デスクトップの背景</h3>
     <label class="chk"><input type="checkbox" id="wpOn"> Kasane の写真で、デスクトップの背景を替えていく</label>
     <div id="wpBox">
-      <div class="row"><span>替える間隔</span><select id="wpEvery"><option value="5">5 分</option><option value="15">15 分</option><option value="30">30 分</option><option value="60">1 時間</option><option value="180">3 時間</option><option value="1440">1 日</option></select>
-        <span>使う写真</span><select id="wpSource"><option value="all">全部の写真</option><option value="fav">お気に入り</option><option value="rating">★3 つ以上</option><option value="album">アルバム…</option></select><select id="wpAlbum" hidden></select></div>
-      <div class="row"><span>合わせ方</span><select id="wpFit"><option value="fill">画面いっぱい（はみ出したところは切る）</option><option value="fit">写真を全部入れる（余白は同じ写真をぼかして）</option></select></div>
-      <label class="chk"><input type="checkbox" id="wpCaps"> スクショ・録画の画面写真も使う</label>
+      <div class="row"><span>出し方</span><select id="wpMode"><option value="system">Windows の背景を替える</option><option value="behind">アイコンの後ろに出す（Windows の設定は変えない）</option></select></div>
+      <p class="muted" id="wpModeNote"></p>
+      <div class="wp-mons" id="wpMons"></div>
+      <label class="chk" id="wpPerRow"><input type="checkbox" id="wpPer"> 画面ごとに設定する（上の画面を押して選ぶ）</label>
+      <label class="chk" id="wpSameRow"><input type="checkbox" id="wpSame"> 全部の画面に同じ写真を出す</label>
+      <div class="wp-opts">
+        <div class="wp-for" id="wpFor" hidden></div>
+        <label class="chk" id="wpMonRow" hidden><input type="checkbox" id="wpMonOn"> この画面にも出す</label>
+        <div class="row"><span>替える間隔</span><select id="wpEvery"><option value="1">1 分</option><option value="5">5 分</option><option value="15">15 分</option><option value="30">30 分</option><option value="60">1 時間</option><option value="180">3 時間</option><option value="1440">1 日</option></select>
+          <span>使う写真</span><select id="wpSource"><option value="all">全部の写真</option><option value="fav">お気に入り</option><option value="rating">★3 つ以上</option><option value="album">アルバム…</option></select><select id="wpAlbum" hidden></select></div>
+        <div class="row"><span>合わせ方</span><select id="wpFit"><option value="fill">画面いっぱい（はみ出したところは切る）</option><option value="fit">写真を全部入れる（余白は同じ写真をぼかして）</option></select></div>
+        <label class="chk"><input type="checkbox" id="wpCaps"> スクショ・録画の画面写真も使う</label>
+        <label class="chk" id="wpVideoRow"><input type="checkbox" id="wpVideo"> 動画も使う（音なしでくり返し流す）</label>
+      </div>
       <div class="row"><button id="wpNow">今すぐ替える</button><span class="muted" id="wpStat"></span></div>
+      <label class="chk"><input type="checkbox" id="wpPause"> 全画面のゲーム・動画のあいだは替えない（背景の動画も止める）</label>
+      <label class="chk"><input type="checkbox" id="wpAccent"> タスクバー・スタートの色を写真に合わせる</label>
+      <p class="muted" id="wpAccentNote" hidden></p>
     </div>
-    <p class="muted">Kasane を開いているあいだだけ替わります（閉じると最後の写真のままです）。隠すフォルダ・非表示にしたもの・動画は使いません。背景にしている写真を隠したときは、すぐ別の写真に替えます。オフにすると、始める前の背景に戻します。</p>
+    <p class="muted">Kasane を開いているあいだだけ替わります。隠すフォルダ・非表示にしたものは使いません。背景にしている写真を隠したときは、すぐ別の写真に替えます。次の写真は前もって作っておくので、替わるときに重くなりにくくしてあります。</p>
 
     <h3>スライドショー</h3>
     <div class="row"><span>写真を出す時間</span><select id="ssSec"><option value="3">3 秒</option><option value="4">4 秒</option><option value="6">6 秒</option><option value="10">10 秒</option><option value="20">20 秒</option><option value="60">1 分</option></select></div>

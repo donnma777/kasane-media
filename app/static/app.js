@@ -1242,15 +1242,60 @@ async function drawTools() {
   } catch { }
   try { drawWall(await api('/api/wallpaper')); } catch { }
 }
+const WP = { sel: null, w: null, t: 0 };
 function drawWall(w) {
+  WP.w = w;
   $('#wpOn').checked = w.on; $('#wpBox').hidden = !w.on;
-  $('#wpEvery').value = String(w.every); $('#wpSource').value = w.source; $('#wpFit').value = w.fit; $('#wpCaps').checked = w.caps;
+  $('#wpMode').value = w.mode; $('#wpPer').checked = w.per; $('#wpSame').checked = w.same;
+  $('#wpPause').checked = w.pause_full; $('#wpAccent').checked = w.accent;
+  const mons = w.monitors || [];
+  if (!mons.some(m => m.id === WP.sel)) WP.sel = (mons.find(m => m.primary) || mons[0] || {}).id || null;
+  const sel = w.per ? mons.find(m => m.id === WP.sel) : null;
+  const o = sel ? sel.opts : w;
+  // 画面の並び（実際の位置を縮めて）
+  const box = $('#wpMons');
+  if (mons.length) {
+    const L = Math.min(...mons.map(m => m.rect[0])), T = Math.min(...mons.map(m => m.rect[1]));
+    const R = Math.max(...mons.map(m => m.rect[2])), B = Math.max(...mons.map(m => m.rect[3]));
+    const k = Math.min((box.clientWidth || 400) / (R - L), 130 / (B - T));
+    box.style.height = Math.round((B - T) * k) + 'px';
+    box.innerHTML = mons.map(m => `<button type="button" class="wp-mon${w.per ? ' per' : ''}${sel && sel.id === m.id ? ' sel' : ''}${m.off ? ' off' : ''}" data-wpmon="${esc(m.id)}"
+      style="left:${(m.rect[0] - L) * k}px;top:${(m.rect[1] - T) * k}px;width:${m.w * k - 3}px;height:${m.h * k - 3}px;${m.current ? `background-image:url('/thumb/${m.current.id}')` : ''}"
+      title="${esc(m.current ? m.current.name : '')}"><span>${m.n}${m.primary ? '（メイン）' : ''}<br>${m.w}×${m.h}</span></button>`).join('');
+  } else box.innerHTML = '';
+  box.hidden = !mons.length;
+  $('#wpPerRow').hidden = mons.length < 2 && !w.per;
+  $('#wpSameRow').hidden = w.per || mons.length < 2;
+  $('#wpFor').hidden = $('#wpMonRow').hidden = !sel;
+  if (sel) { $('#wpFor').textContent = `${sel.n} の画面（${sel.w}×${sel.h}）の設定`; $('#wpMonOn').checked = !sel.off; }
+  $('#wpEvery').value = String(o.every); $('#wpSource').value = o.source; $('#wpFit').value = o.fit; $('#wpCaps').checked = o.caps;
+  $('#wpVideo').checked = !!o.video; $('#wpVideoRow').hidden = w.mode !== 'behind';
   $('#wpAlbum').innerHTML = S.albums.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
-  $('#wpAlbum').hidden = w.source !== 'album';
-  if (w.album != null) $('#wpAlbum').value = String(w.album);
-  const left = w.next_in == null ? '' : w.next_in < 60 ? 'まもなく次へ' : `あと ${Math.round(w.next_in / 60)} 分で次へ`;
+  $('#wpAlbum').hidden = o.source !== 'album';
+  if (o.album != null) $('#wpAlbum').value = String(o.album);
+  const d = w.desk;
+  $('#wpModeNote').textContent = w.mode === 'behind'
+    ? 'Windows の背景の設定は変えずに、アイコンの後ろに Kasane の窓を置いて出します（動画も使えます）。Kasane を閉じると元の背景に戻ります。メモリを少し多く使います。'
+      + (d && w.on ? (d.seen ? `　いま ${d.seen} つの画面に出しています。` : '　準備しています…') : '')
+    : 'Windows の背景の設定を替えます。Kasane を閉じると最後の写真のままです。オフにすると、始める前の背景に戻します。';
+  const left = s => s == null ? '' : s < 60 ? 'まもなく次へ' : `あと ${Math.round(s / 60)} 分で次へ`;
+  const lines = [];
+  if (w.on) {
+    for (const m of mons) {
+      if (m.off) { lines.push(`${m.n}：出さない`); continue; }
+      lines.push(`${mons.length > 1 ? m.n + '：' : ''}${m.current ? `いま ${m.current.name}${m.current.kind === 'video' ? '（動画）' : ''}` : '準備中…'}${m.next_in != null ? '　' + left(m.next_in) : ''}${m.count != null ? `　${m.count.toLocaleString()} 枚から` : ''}`);
+    }
+    if (w.count != null) lines.push(`${w.count.toLocaleString()} 枚から選びます`);
+    if (w.busy === 'full' || w.busy === 'game' || w.busy === 'present') lines.push('全画面のアプリが動いているので、終わるまで替えずに待っています');
+  }
   $('#wpStat').className = w.error ? 'err-text' : 'muted';
-  $('#wpStat').textContent = w.error || (w.on ? [w.current ? `いま：${w.current.name}` : '', w.count != null ? `${w.count.toLocaleString()} 枚から` : '', left].filter(Boolean).join('　') : '');
+  $('#wpStat').textContent = w.error || lines.join('\n');
+  $('#wpAccentNote').hidden = !w.accent;
+  $('#wpAccentNote').textContent = 'Windows のアクセントカラー（個人用設定の「色」）を写真に合わせて替えます。オフにすると元の色に戻します。'
+    + (w.mode === 'behind' ? 'Kasane を閉じたときも元の色に戻します。' : '')
+    + (w.light ? '　いま Windows がライトモードなので、タスクバーには色が付きません（設定 → 個人用設定 → 色 で「ダーク」にすると付きます）。' : '');
+  clearTimeout(WP.t);   // 開いているあいだは、ときどき見直す
+  if (w.on) WP.t = setTimeout(() => { if ($('#wpBox').offsetParent) api('/api/wallpaper').then(drawWall).catch(() => { }); }, 5000);
 }
 async function setWall(body) { try { drawWall(await api('/api/wallpaper', body)); } catch (e) { toast(e.message, true); } }
 async function setAuto(body) {
@@ -1265,16 +1310,43 @@ $('#wpOn').onchange = async e => {
   toast(on ? 'デスクトップの背景を替えていきます' : 'デスクトップの背景を元に戻しました');
   if (on) setTimeout(() => api('/api/wallpaper').then(drawWall).catch(() => { }), 2500);
 };
-$('#wpEvery').onchange = e => setWall({ every: +e.target.value });
+function setWpOpt(k, v) {
+  const w = WP.w;
+  if (w && w.per && WP.sel) return setWall({ mon: WP.sel, opts: { [k]: v } });
+  return setWall(k === 'source' && v === 'album' ? { source: v, album: +($('#wpAlbum').value || S.albums[0].id) } : { [k]: v });
+}
+$('#wpMode').onchange = async e => {
+  await setWall({ mode: e.target.value });
+  toast(e.target.value === 'behind' ? 'アイコンの後ろに出します（Windows の背景は元に戻します）' : 'Windows の背景を替えます');
+};
+$('#wpMons').onclick = e => {
+  const b = e.target.closest('[data-wpmon]');
+  if (!b || !WP.w || !WP.w.per) return;
+  WP.sel = b.dataset.wpmon; drawWall(WP.w);
+};
+$('#wpPer').onchange = e => setWall({ per: e.target.checked });
+$('#wpSame').onchange = e => setWall({ same: e.target.checked });
+$('#wpMonOn').onchange = e => setWall({ mon: WP.sel, opts: { off: !e.target.checked } });
+$('#wpEvery').onchange = e => setWpOpt('every', +e.target.value);
 $('#wpSource').onchange = e => {
   const v = e.target.value;
   if (v === 'album' && !S.albums.length) { toast('アルバムがまだありません', true); e.target.value = 'all'; return; }
-  setWall(v === 'album' ? { source: v, album: +($('#wpAlbum').value || S.albums[0].id) } : { source: v });
+  if (v === 'album' && WP.w && WP.w.per && WP.sel) return setWall({ mon: WP.sel, opts: { source: v, album: +($('#wpAlbum').value || S.albums[0].id) } });
+  setWpOpt('source', v);
 };
-$('#wpAlbum').onchange = e => setWall({ source: 'album', album: +e.target.value });
-$('#wpFit').onchange = e => setWall({ fit: e.target.value });
-$('#wpCaps').onchange = e => setWall({ caps: e.target.checked });
-$('#wpNow').onclick = async () => { await setWall({ now: true }); toast('次の写真にします…'); setTimeout(() => api('/api/wallpaper').then(drawWall).catch(() => { }), 2500); };
+$('#wpAlbum').onchange = e => (WP.w && WP.w.per && WP.sel) ? setWall({ mon: WP.sel, opts: { source: 'album', album: +e.target.value } }) : setWall({ source: 'album', album: +e.target.value });
+$('#wpFit').onchange = e => setWpOpt('fit', e.target.value);
+$('#wpCaps').onchange = e => setWpOpt('caps', e.target.checked);
+$('#wpVideo').onchange = e => setWpOpt('video', e.target.checked);
+$('#wpPause').onchange = e => setWall({ pause_full: e.target.checked });
+$('#wpAccent').onchange = async e => {
+  await setWall({ accent: e.target.checked });
+  toast(e.target.checked ? 'タスクバーの色を写真に合わせます' : 'タスクバーの色を元に戻しました');
+};
+$('#wpNow').onclick = async () => {
+  await setWall(WP.w && WP.w.per && WP.sel ? { mon: WP.sel, now: true } : { now: true });
+  toast('次の写真にします…'); setTimeout(() => api('/api/wallpaper').then(drawWall).catch(() => { }), 2500);
+};
 $('#ssSec').onchange = e => { SS.sec = +e.target.value; localStorage.setItem('ks.ssSec', String(SS.sec)); };
 $('#ssVideo').onchange = e => { SS.video = e.target.value; localStorage.setItem('ks.ssVideo', SS.video); };
 $('#ssMute').onchange = e => { SS.mute = e.target.checked; localStorage.setItem('ks.ssMute', SS.mute ? '1' : '0'); vcBind(); };

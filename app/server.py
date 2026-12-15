@@ -220,8 +220,9 @@ def cap_of(m):
 
 # ---------- デスクトップの背景（Kasane の写真で、決めた間隔ごとに替える） ----------
 def wall_candidates(c):
-    """背景に使ってよい写真：隠すフォルダ・非表示・動画は使わない。スクショは選んだときだけ"""
-    ms = [m for m in visible(lib.all(), always=True) if not m['hidden'] and m['kind'] == 'photo']
+    """背景に使ってよい写真：隠すフォルダ・非表示は使わない。動画（アイコンの後ろに出すときだけ）・スクショは選んだときだけ"""
+    kinds = ('photo', 'video') if c.get('video') else ('photo',)
+    ms = [m for m in visible(lib.all(), always=True) if not m['hidden'] and m['kind'] in kinds]
     if not c.get('caps'):
         ms = [m for m in ms if not cap_of(m)[0]]
     src = c.get('source')
@@ -237,6 +238,7 @@ def wall_candidates(c):
 
 
 WALL = wallpaper.Wallpaper(DATA, lambda: lib.get_setting('wallpaper'), lambda c: lib.set_setting('wallpaper', c), wall_candidates, thumbs.render)
+WALL.base = f'http://{HOST}:{PORT}'   # アイコンの後ろの窓（desk.py）が見に来る
 
 
 # ---------- 条件で自動のアルバム（探す条件を覚えておく。中身はそのつど探す） ----------
@@ -788,6 +790,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(compact())
         if path == '/api/wallpaper':
             return self._json(WALL.status())
+        if path == '/api/desk/mons':   # アイコンの後ろの窓（desk.py・desk.html）
+            return self._json(WALL.desk_mons())
+        if path == '/api/desk/now':
+            return self._json(WALL.desk_now(arg('mon', '')))
+        m = re.fullmatch(r'/api/desk/img/([\w.]+)', path)
+        if m:
+            p = WALL.desk_file(m.group(1))
+            if not p:
+                raise ApiError(404, 'ありません')
+            return self._file(p, 'image/jpeg', 'max-age=86400, immutable')
         if path == '/api/autostart':
             import autostart
             return self._json({**autostart.status(), 'minimized': bool(lib.get_setting('autostart_minimized', False))})
@@ -980,7 +992,16 @@ class Handler(BaseHTTPRequestHandler):
             WALL.wake.set()   # 背景にしている写真を隠したら、すぐ替える
             return self._json(r)
         if path == '/api/wallpaper':
-            return self._json(WALL.set(b))
+            try:
+                return self._json(WALL.set(b))
+            except ValueError as e:
+                raise ApiError(400, str(e))
+        if path == '/api/desk/skip':
+            WALL.desk_skip(str(b.get('mon') or ''))
+            return self._json({'ok': True})
+        if path == '/api/desk/hello':
+            WALL.desk_hello(str(b.get('mon') or ''), b)
+            return self._json({'ok': True})
         if path == '/api/autostart':
             import autostart
             if 'minimized' in b:
@@ -1729,8 +1750,11 @@ def create_server():
     if lib.folders():
         start_scan()
     LAN.start()   # 設定で「スマホで見る」をオンにしていれば
-    if WALL.conf()['on']:
-        WALL.start()   # デスクトップの背景を替える
+    wc = WALL.conf()
+    if wc['on'] or wc['accent_saved']:
+        WALL.start()   # デスクトップの背景を替える（タスクバーの色を戻し忘れていれば戻す）
+    import atexit
+    atexit.register(WALL.shutdown)   # アイコンの後ろの窓を止める
     return server
 
 
