@@ -301,6 +301,7 @@
       <div><div class="about-name">Kasane（重）</div><div class="muted">PC の中だけで動く写真・動画の整理 · <span id="verText"></span></div></div>
     </div>
     <p class="muted">★・お気に入り・ラベル・アルバム・回転・直した日付は Kasane の中に覚え、元のファイルには書きません。</p>
+    <div class="row"><button id="btnKeys">キー操作の一覧（F1）</button></div>
     <div class="row"><button id="btnUpdateCheck">アップデートを確認</button><span id="updateResult" class="muted"></span></div>
     <label class="chk"><input type="checkbox" id="updateAuto"> 起動したときにもアップデートを確認する（1 日 1 回まで。あれば左下でお知らせします）</label>
 
@@ -389,6 +390,53 @@
     <p id="propNote" class="muted"></p>
     <div id="propList" class="prop-list"></div>
     <div class="row end"><button id="propNo">見送る</button><button id="propLater" class="ghost">あとで</button><button id="propYes" class="primary">チェックしたものを反映</button></div>
+  </div>
+</div>
+
+<div id="keysDlg" class="modal" hidden>
+  <div class="dlg wide">
+    <h2>キー操作</h2>
+    <h3>一覧（サムネイル・リスト）</h3>
+    <table class="keys">
+      <tr><td><kbd>Ctrl</kbd>+<kbd>A</kbd> / <kbd>Esc</kbd></td><td>全部選ぶ / 選ぶのをやめる</td></tr>
+      <tr><td><kbd>Delete</kbd></td><td>選んだものをごみ箱へ</td></tr>
+      <tr><td><kbd>Shift</kbd>+<kbd>Delete</kbd></td><td>選んだものを完全に消す（ごみ箱に入れない）</td></tr>
+      <tr><td><kbd>H</kbd></td><td>非表示にする（非表示中の画面では戻す）</td></tr>
+      <tr><td><kbd>L</kbd></td><td>サムネイルとリストを切り替え</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>C</kbd></td><td>選んでいるものをコピー（エクスプローラーで Ctrl+V）</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>探す</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td>サイドバーを隠す・出す</td></tr>
+    </table>
+    <h3>大きく見る画面</h3>
+    <table class="keys">
+      <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>前・次</td></tr>
+      <tr><td><kbd>R</kbd> / <kbd>Shift</kbd>+<kbd>R</kbd></td><td>右へ・左へ回す</td></tr>
+      <tr><td><kbd>F</kbd></td><td>お気に入り</td></tr>
+      <tr><td><kbd>0</kbd>〜<kbd>5</kbd></td><td>★</td></tr>
+      <tr><td><kbd>I</kbd></td><td>情報</td></tr>
+      <tr><td><kbd>H</kbd></td><td>非表示にする</td></tr>
+      <tr><td><kbd>Space</kbd></td><td>スライドショー（写真のとき）</td></tr>
+      <tr><td><kbd>Delete</kbd> / <kbd>Shift</kbd>+<kbd>Delete</kbd></td><td>ごみ箱へ / 完全に消す</td></tr>
+      <tr><td><kbd>F11</kbd></td><td>全画面（<kbd>Esc</kbd> で戻る）</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>閉じる</td></tr>
+    </table>
+    <h3>動画</h3>
+    <table class="keys">
+      <tr><td><kbd>Space</kbd></td><td>再生・一時停止</td></tr>
+      <tr><td><kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd></td><td>5 秒戻る・進む</td></tr>
+      <tr><td><kbd>L</kbd> / <kbd>M</kbd></td><td>くり返し / 消音</td></tr>
+      <tr><td><kbd>P</kbd></td><td>小さい窓（ピクチャー・イン・ピクチャー）</td></tr>
+      <tr><td><kbd>X</kbd>・<kbd>[</kbd>・<kbd>]</kbd></td><td>切り出し・始め・終わり</td></tr>
+    </table>
+    <h3>どこでも</h3>
+    <table class="keys">
+      <tr><td><kbd>Alt</kbd>+<kbd>←</kbd> <kbd>→</kbd>・<kbd>Backspace</kbd></td><td>前の画面に戻る・進む（マウスの横のボタンでも）</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd></td><td>隠すフォルダを見せる・また隠す</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>J</kbd></td><td>隠したフォルダの中だけを出す・全部に戻す</td></tr>
+      <tr><td><kbd>Esc</kbd> をすばやく 2 回・<kbd>Pause</kbd></td><td>あわてて隠す（閉じて・隠して・最小化）</td></tr>
+      <tr><td><kbd>F1</kbd></td><td>この一覧</td></tr>
+    </table>
+    <div class="row end"><button id="keysClose" class="primary">閉じる</button></div>
   </div>
 </div>
 

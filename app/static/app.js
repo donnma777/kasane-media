@@ -1181,9 +1181,15 @@ async function viewerTrash(permanent = false) {
 }
 
 // ---------- キー ----------
+// F1：キー操作の一覧（どの画面からでも。もう一度 F1 か Esc で閉じる）
+function keysDlg(show = $('#keysDlg').hidden) { $('#keysDlg').hidden = !show; if (show) $('#keysClose').focus(); }
+$('#keysClose').onclick = () => keysDlg(false);
+$('#keysDlg').onclick = e => { if (e.target.id === 'keysDlg') keysDlg(false); };
+$('#btnKeys').onclick = () => keysDlg(true);
 document.addEventListener('keydown', e => {
+  if (e.key === 'F1') { e.preventDefault(); if ($('#ask').hidden) keysDlg(); return; }
   if (!$('#ask').hidden || e.target.matches('input, select, textarea')) return;
-  const dlg = ['#dateDlg', '#exportDlg', '#importDlg'].find(d => !$(d).hidden);
+  const dlg = ['#keysDlg', '#dateDlg', '#exportDlg', '#importDlg'].find(d => !$(d).hidden);
   if (dlg) { if (e.key === 'Escape') $(dlg).hidden = true; return; }
   if (!$('#viewer').hidden) {
     const m0 = S.list[V.i], m = m0?.id >= 0 ? m0 : null;   // ライブラリの外のものは、★・回転などのキーを効かせない
