@@ -17,6 +17,7 @@
 <body>
 <script>
   const mon = new URLSearchParams(location.search).get('mon') || '';
+  if (new URLSearchParams(location.search).get('probe')) document.documentElement.style.background = document.body.style.background = '#ff00ff';   // 確かめ用
   let seq = -1, shown = null, paused = false, busy = false;
   const post = (p, b) => fetch(p, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-MP': '1' }, body: JSON.stringify(b) }).catch(() => { });
   const hello = () => post('/api/desk/hello', { mon, w: Math.round(innerWidth * devicePixelRatio), h: Math.round(innerHeight * devicePixelRatio), dpr: devicePixelRatio, vis: document.visibilityState, seq });
@@ -80,7 +81,7 @@
   }
   document.addEventListener('contextmenu', e => e.preventDefault());
   hello(); setInterval(hello, 30000);
-  tick();
+  if (!new URLSearchParams(location.search).get('probe')) tick();
 </script>
 </body>
 </html>

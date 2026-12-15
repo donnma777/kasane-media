@@ -186,7 +186,8 @@ class Wallpaper:
                 'count': len(self.candidates(base)) if c['on'] and not c['per'] else None,
                 'light': accent.light_mode() if c['accent'] else False,
                 'desk': {'running': bool(self.desk and self.desk.poll() is None),
-                         'seen': len([1 for v in self.desk_seen.values() if now - v['t'] < 40])}
+                         'seen': len([1 for v in self.desk_seen.values() if now - v['t'] < 40]),
+                         'screens': {k: {x: v.get(x) for x in ('w', 'h', 'dpr')} for k, v in self.desk_seen.items()}}
                 if c['on'] and c['mode'] == 'behind' else None}
 
     def set(self, body):

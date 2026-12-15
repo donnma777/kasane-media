@@ -74,21 +74,33 @@ def desktop():
     return (found.get('w') or progman), found.get('dv') or defview, found.get('w'), False
 
 
+class MARGINS(ctypes.Structure):
+    _fields_ = [('l', ctypes.c_int), ('r', ctypes.c_int), ('t', ctypes.c_int), ('b', ctypes.c_int)]
+
+
 def attach(hwnd, rect):
     parent, defview, workerw, raised = desktop()
-    l, t, r, b = rect
     u.SetWindowLongPtrW(hwnd, GWL_STYLE, WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN)
     u.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | (WS_EX_LAYERED if raised else 0))
     if raised:   # Progman の中では、重ねる窓（不透明）にしないと描かれない
         u.SetLayeredWindowAttributes(hwnd, 0, 255, 2)
+    try:   # 枠なしの窓は上に 1 画素の透ける枠がある（pywebview）。後ろの背景が線で見えるので消す
+        ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(MARGINS(0, 0, 0, 0)))
+    except OSError:
+        pass
     u.SetParent(hwnd, parent)
+    place(hwnd, rect, parent, defview, workerw, raised)
+    return parent, defview, workerw, raised
+
+
+def place(hwnd, rect, parent, defview, workerw, raised):
+    l, t, r, b = rect
     pt = W.POINT(l, t)
     u.ScreenToClient(parent, ctypes.byref(pt))
     after = defview if raised and defview else HWND_TOP   # アイコンのすぐ下、背景（WorkerW）の上
     u.SetWindowPos(hwnd, after, pt.x, pt.y, r - l, b - t, SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW)
     if raised and workerw:
         u.SetWindowPos(workerw, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
-    return parent
 
 
 def main():
@@ -103,7 +115,7 @@ def main():
     wins = []
     for mo in mons:
         l, t, r, b = mo['rect']
-        w = webview.create_window(f"Kasane 背景 {mo['n']}", f"{BASE}/static/desk.html?mon={urllib.parse.quote(mo['id'], safe='')}",
+        w = webview.create_window(f"Kasane 背景 {mo['n']}", f"{BASE}/static/desk.html?mon={urllib.parse.quote(mo['id'], safe='')}" + ('&probe=1' if PROBE else ''),
                                   hidden=True, frameless=True, focus=False, background_color='#000000',
                                   x=l, y=t, width=r - l, height=b - t, min_size=(64, 64))
         wins.append((w, mo))
@@ -117,15 +129,45 @@ def main():
                     break
                 time.sleep(0.05)
             h = W.HWND(int(w.native.Handle.ToInt64()))
-            state['parent'] = attach(h, mo['rect'])
+            d = attach(h, mo['rect'])
+            state['parent'] = d[0]
             state['hwnds'].append(h)
+            # WinForms にも「見えている」と知らせる（隠して作ったので、そのままだと WebView2 が描かない）。
+            # Show() や Activate() は使わない（ほかの窓から入力を取ってしまう）
+            from System import Action
+            f = w.native
+            f.Invoke(Action(lambda: setattr(f, 'Visible', True)))
+            place(h, mo['rect'], *d)   # 見せたときに WinForms が位置を変えていても、置き直す
         if PROBE:
+            fg = u.GetForegroundWindow()
             time.sleep(4)
+            print('PROBE foreground kept', u.GetForegroundWindow() == fg, flush=True)
+            try:   # 画面に出ている色を数える（確かめ用はマゼンタ一色）。絵は保存しない
+                from PIL import ImageGrab
+                im = ImageGrab.grab(all_screens=True)
+                px = im.load()
+                W_, H_ = im.size
+                mag = sum(1 for x in range(0, W_, 8) for y in range(0, H_, 8) if px[x, y][:3] == (255, 0, 255))
+                vy = -u.GetSystemMetrics(77)   # 全部の画面の絵は、いちばん上の画面の上から始まる
+                top = [(px[x, vy][:3], px[x, vy + 1][:3], px[x, vy + 2][:3]) for x in range(0, min(W_, 1920), 240)]
+                print('PROBE magenta samples', mag, 'of', (W_ // 8) * (H_ // 8), 'top row', top, flush=True)
+            except Exception as e:
+                print('PROBE grab', e, flush=True)
             for h in state['hwnds']:
                 r = W.RECT()
                 u.GetWindowRect(h, ctypes.byref(r))
                 print('PROBE', h.value, 'parent', u.GetParent(h), 'want', state['parent'], 'visible', u.IsWindowVisible(h),
                       'rect', (r.left, r.top, r.right, r.bottom), flush=True)
+
+                @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+                def each(c, _):
+                    b = ctypes.create_unicode_buffer(128)
+                    u.GetClassNameW(c, b, 128)
+                    cr = W.RECT()
+                    u.GetWindowRect(c, ctypes.byref(cr))
+                    print('   child', b.value, (cr.left, cr.top, cr.right, cr.bottom), 'visible', u.IsWindowVisible(c), flush=True)
+                    return True
+                u.EnumChildWindows(h, each, 0)
             time.sleep(4)
             os._exit(0)
         watch()
