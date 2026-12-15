@@ -567,6 +567,7 @@ function selMenu() {
     { label: 'ほかのアプリで開く', fn: () => api('/api/open', { id: ids[0] }) },
     { sep: true },
     { label: `ごみ箱へ（${ids.length}件）`, fn: () => trashIds(ids) },
+    { label: `完全に消す（${ids.length}件）`, fn: () => trashIds(ids, true) },
   ];
 }
 $('#selbar').onclick = e => {
@@ -621,15 +622,27 @@ async function removeLabel(id, name) {
   const m = S.byId.get(id); if (m) m.labels = m.labels.filter(x => x !== name);
   afterEdit();
 }
-async function trashIds(ids) {
+// permanent：ごみ箱に入れずに消す（Shift+Delete）。ごみ箱がないドライブ（USB メモリ・NAS など）のものは、消す前に聞く
+async function trashIds(ids, permanent = false) {
   if (!ids.length) return;
-  if (!await ask(`${ids.length}件を Windows のごみ箱へ移しますか？（ごみ箱から戻せます）`, 'ごみ箱へ')) return false;
+  if (!await ask(permanent ? `${ids.length}件を完全に消しますか？（ごみ箱に入れないので、元に戻せません）`
+    : `${ids.length}件を Windows のごみ箱へ移しますか？（ごみ箱から戻せます）`, permanent ? '完全に消す' : 'ごみ箱へ')) return false;
   let r;
-  try { r = await api('/api/trash', { ids }); } catch (e) { toast(e.message, true); return false; }
-  const gone = new Set(ids);
-  if (r.errors.length) { toast(`移せなかったもの ${r.errors.length}件:\n${r.errors.slice(0, 3).join('\n')}`, true); await loadMedia(); return true; }
+  try { r = await api('/api/trash', { ids, permanent }); } catch (e) { toast(e.message, true); return false; }
+  const gone = [...r.ids], errors = [...r.errors];
+  let kept = 0;
+  if (r.nobin?.length) {
+    if (await ask(`${r.nobin.length}件は、ごみ箱がないドライブ（USB メモリ・SD カード・NAS など）にあります。完全に消しますか？（元に戻せません）`, '完全に消す')) {
+      try { const r2 = await api('/api/trash', { ids: r.nobin, permanent: true }); gone.push(...r2.ids); errors.push(...r2.errors); }
+      catch (e) { errors.push(e.message); }
+    } else kept = r.nobin.length;
+  }
   gone.forEach(id => { S.byId.delete(id); S.sel.delete(id); }); splitHidden();
-  toast(`${r.done}件をごみ箱へ移しました`);
+  if (errors.length) toast(`消せなかったもの ${errors.length}件:\n${errors.slice(0, 3).join('\n')}`, true);
+  else if (!gone.length && kept) toast('ごみ箱がないドライブなので、消さずに残しました');
+  else if (permanent) toast(`${gone.length}件を消しました`);
+  else toast(`${gone.length}件をごみ箱へ移しました${r.nobin?.length ? kept ? `（${kept}件は残しました）` : `（うち ${r.nobin.length}件は完全に消しました）` : ''}`);
+  if (!gone.length) return false;
   if (!$('#viewer').hidden) return true;
   render(true);
   return true;
@@ -1156,11 +1169,11 @@ $('#viewer').addEventListener('click', async e => {
     { label: m.hidden ? '表示に戻す（H）' : '非表示にする（H）', fn: () => viewerHide() },
     { label: 'エクスプローラーで表示', fn: () => api('/api/reveal', { id: m.id }) },
     { label: 'ほかのアプリで開く', fn: () => api('/api/open', { id: m.id }) },
-    { sep: true }, { label: 'ごみ箱へ', fn: () => viewerTrash() }]); }
+    { sep: true }, { label: 'ごみ箱へ', fn: () => viewerTrash() }, { label: '完全に消す（Shift+Delete）', fn: () => viewerTrash(true) }]); }
 });
-async function viewerTrash() {
+async function viewerTrash(permanent = false) {
   const m = S.list[V.i];
-  if (!await trashIds([m.id])) return;
+  if (!await trashIds([m.id], permanent) || S.byId.has(m.id)) return;
   S.list.splice(V.i, 1);
   if (!S.list.length) { closeViewer(); render(true); return; }
   if (V.i >= S.list.length) V.i = S.list.length - 1;
@@ -1187,7 +1200,7 @@ document.addEventListener('keydown', e => {
     else if (e.key.toLowerCase() === 'i') $('[data-va="info"]').click();
     else if (e.key.toLowerCase() === 'p' && m0?.video && !e.ctrlKey) pipToggle();
     else if (/^[0-5]$/.test(e.key) && m) setRating([m.id], +e.key);
-    else if (e.key === 'Delete' && m) viewerTrash();
+    else if (e.key === 'Delete' && m) viewerTrash(e.shiftKey);
     else if (e.key.toLowerCase() === 'r' && m && !m.video) rotate([m.id], e.shiftKey ? -90 : 90);
     else if (e.key.toLowerCase() === 'h' && m && !e.ctrlKey) viewerHide();
     else if (e.key.toLowerCase() === 'x' && m?.video) $('#vCut').hidden ? cutOpen() : cutClose();
@@ -1200,7 +1213,7 @@ document.addEventListener('keydown', e => {
   if (!$('#settings').hidden) { if (e.key === 'Escape') closeSettings(); return; }
   if (e.key === 'Escape' && S.sel.size) { S.sel.clear(); refreshCells(); }
   else if (e.key === 'a' && e.ctrlKey && G.spacer) { e.preventDefault(); S.list.forEach(x => S.sel.add(x.id)); refreshCells(); }
-  else if (e.key === 'Delete' && S.sel.size) trashIds(selIds());
+  else if (e.key === 'Delete' && S.sel.size) trashIds(selIds(), e.shiftKey);
   else if (e.key === 'f' && e.ctrlKey) { e.preventDefault(); $('#search').focus(); }
   else if (e.key.toLowerCase() === 'b' && e.ctrlKey) { e.preventDefault(); toggleSide(); }
   else if (e.key.toLowerCase() === 'j' && e.ctrlKey && e.shiftKey) { e.preventDefault(); if (S.priv.shown) setPrivOnly(!S.privOnly); else privShow().then(() => { if (S.priv.shown) setPrivOnly(true); }); }
@@ -2563,7 +2576,7 @@ function drawLan(st) {
   if (st.running && st.url) { try { QrCore.draw(g, QrCore.encode(st.url, 'M'), { margin: 2, fg: '#000000', bg: '#ffffff' }, cv.width); } catch (e) { console.error(e); } }
   drawGuest(st);
 }
-// ゲスト用の QR コード：自分用とは別の合言葉。見るだけ・隠したもの・ラベル・場所の名前は出さない
+// ゲスト用の QR コード：自分用とは別の合言葉。見るだけ・隠したもの・ラベル・場所の名前・フォルダとファイルの名前は出さない
 function drawGuest(st) {
   const gs = st.guest || {};
   $('#lgOn').checked = !!gs.on; $('#lgBox').hidden = !gs.on;

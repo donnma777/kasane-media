@@ -1431,17 +1431,21 @@ class Handler(BaseHTTPRequestHandler):
                 changed = lib.edit_labels(ids(), add=clean(b.get('add')), remove=[str(x) for x in b.get('remove') or []])
             return self._json({'changed': changed, 'labels': labels_all()})
         if path == '/api/trash':
-            # ごみ箱へ（完全には消さない。ごみ箱から戻せる）
+            # ごみ箱へ（ごみ箱から戻せる）。permanent なら完全に消す。
+            # ごみ箱がないドライブ（USB メモリ・NAS など）のものは消さずに nobin で返す（画面で聞いてから permanent で）
             import trash
-            done, errors = [], []
+            perm = b.get('permanent') is True
+            done, done_ids, nobin, errors = [], [], [], []
             for m in lib.many(ids()):
                 try:
-                    trash.to_recycle_bin(m['path'])
-                    done.append(m['path'])
+                    trash.remove(m['path'], perm)
+                    done.append(m['path']); done_ids.append(m['id'])
+                except trash.NoBin:
+                    nobin.append(m['id'])
                 except OSError as e:
                     errors.append(f"{m['name']}：{e}")
             lib.remove_paths(done)
-            return self._json({'done': len(done), 'errors': errors})
+            return self._json({'done': len(done), 'ids': done_ids, 'nobin': nobin, 'errors': errors})
         if path == '/api/reveal':
             if b.get('export'):   # 書き出したもの
                 p = export.STATE.get('dest') or ''
@@ -2073,13 +2077,20 @@ class MobileHandler(Handler):
             for m in items:
                 if not os.path.isfile(m['path']):
                     continue
-                arc, ext = os.path.splitext(m['name'])
-                a, k = m['name'], 1
+                nm = self._fname(m)
+                arc, ext = os.path.splitext(nm)
+                a, k = nm, 1
                 while a.lower() in used:
                     k += 1
                     a = f'{arc} ({k}){ext}'
                 used.add(a.lower())
                 z.write(m['path'], a)
+
+    def _fname(self, m):
+        """保存するときの名前。ゲストにはファイルの名前を見せない（撮った日時の名前にする）"""
+        if not self.guest:
+            return m['name']
+        return time.strftime('%Y%m%d_%H%M%S', time.localtime(taken(m) or m['mtime'] or 0)) + '.' + m['ext']
 
     def _can_download(self):
         c = LAN.conf()
@@ -2128,6 +2139,8 @@ class MobileHandler(Handler):
                 rel = os.path.basename(r.rstrip('\\/')) or r if r else os.path.basename(m['folder'])
                 if r and os.path.normcase(m['folder']) != os.path.normcase(r):
                     rel += '/' + os.path.relpath(m['folder'], r).replace('\\', '/')
+                if self.guest:   # ゲストにはフォルダの名前・ファイルの名前を出さない
+                    rel = ''
                 if rel not in dix:
                     dix[rel] = len(dirs)
                     dirs.append(rel)
@@ -2145,11 +2158,11 @@ class MobileHandler(Handler):
                 rows.append([m['id'], 1 if m['kind'] == 'video' else 0, round(taken(m)), w, h, round(m['duration'] or 0, 1),
                              m['fav'] or 0, int(m['mtime'] or 0), int(m['rotate'] or 0) % 360,
                              1 if ('.' + m['ext']) in media.PLAYABLE else 0, dix[rel], 1 if m['hidden'] or is_priv(m) else 0,
-                             m['rating'] or 0, li, pix[pl], cap_of(m)[0], m['name']])
+                             m['rating'] or 0, li, pix[pl], cap_of(m)[0], '' if self.guest else m['name']])
             c = LAN.conf()
             gs = self.guest
             return self._json({'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'fav', 'mtime', 'rot', 'play', 'dir', 'sec',
-                                          'rating', 'labels', 'pl', 'cap', 'name'], 'rows': rows, 'dirs': dirs,
+                                          'rating', 'labels', 'pl', 'cap', 'name'], 'rows': rows, 'dirs': [] if self.guest else dirs,
                                'labels': labels, 'places': places,
                                'upload': c['upload'] and not gs, 'edit': bool(c.get('edit')) and not gs,
                                'privok': bool(c['priv'] and priv_conf()['pin']) and not gs, 'pin': bool(priv_conf()['pin']) and not gs, 'unlocked': self.unlocked,
@@ -2168,7 +2181,7 @@ class MobileHandler(Handler):
                 cache = 'no-store' if is_priv(d) else 'max-age=3600'
                 if (q.get('dl') or [''])[0]:
                     from urllib.parse import quote
-                    return self._file(d['path'], ctype, cache, {'Content-Disposition': f"attachment; filename*=UTF-8''{quote(d['name'])}"})
+                    return self._file(d['path'], ctype, cache, {'Content-Disposition': f"attachment; filename*=UTF-8''{quote(self._fname(d))}"})
                 return self._file(d['path'], ctype, cache)
             if is_priv(d):   # 隠すフォルダの中：作り置きもスマホのキャッシュにも残さない
                 b = thumbs.jpeg(d, 't' if m.group(1) == 'thumb' else 'p')

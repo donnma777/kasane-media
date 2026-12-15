@@ -206,7 +206,9 @@ async function load(keep) {
   if (S.tab === 'albums' && !S.albums.length) S.tab = 'photos';
   if (S.album && !S.albums.some(a => a.id === S.album)) S.album = null;
   S.edit = !!r.edit;
-  S.guest = !!r.guest;   // ゲスト用の QR コードから見ているとき（見出しに出す）
+  S.guest = !!r.guest;   // ゲスト用の QR コードから見ているとき（見出しに出す。フォルダ・ファイルの名前は届かない）
+  $('[data-tab="dirs"]').hidden = S.guest;
+  if (S.guest && S.tab === 'dirs') { S.tab = 'photos'; S.dir = ''; }
   $('#btnUp').hidden = !S.upload; $('#btnSel').hidden = !S.download && !S.edit;
   $('#selSave').hidden = !S.download; $('#selStar').hidden = $('#selLbl').hidden = !S.edit;
   $('#tabLbl').hidden = !S.all.some(m => m.labels.length);
@@ -582,7 +584,7 @@ function paint() {
   }
   const tags = [...m.labels.map(l => `<span>🏷 ${esc(l)}</span>`), m.place ? `<span>📍 ${esc(m.place)}</span>` : ''].join('');
   $('#vInfo').innerHTML = `${fmt(m.taken)}${m.rating ? ` <span class="vstar">${'★'.repeat(m.rating)}</span>` : ''}${m.fav ? ' <span style="color:var(--fav)">♥</span>' : ''}<br>`
-    + `<small>${esc(m.name)}　${S.i + 1} / ${S.list.length}</small>${tags ? `<div class="vtags">${tags}</div>` : ''}`;
+    + `<small>${m.name ? esc(m.name) + '　' : ''}${S.i + 1} / ${S.list.length}</small>${tags ? `<div class="vtags">${tags}</div>` : ''}`;
   $('#vEdit').hidden = !S.edit;
   if (S.edit) $('#vEdit').innerHTML = [1, 2, 3, 4, 5].map(n => `<button class="st${m.rating >= n ? ' on' : ''}" data-star="${n}" aria-label="★${n}">★</button>`).join('')
     + `<button class="fv${m.fav ? ' on' : ''}" data-fav aria-label="お気に入り">${m.fav ? '♥' : '♡'}</button><button data-lbl>🏷</button>`;
