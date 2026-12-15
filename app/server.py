@@ -17,6 +17,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import backup
 import dlna
 import dups
 import export
@@ -216,6 +217,44 @@ def cap_of(m):
     if r is None:
         r = _cap_cache[k] = captures.classify({**m, 'width': w, 'height': h})
     return r
+
+
+# ---------- バックアップ（別のフォルダへ丸ごとコピー） ----------
+def backup_conf():
+    return {**backup.DEFAULT, **(lib.get_setting('backup') or {})}
+
+
+def backup_status():
+    c = backup_conf()
+    st = {k: v for k, v in backup.STATE.items() if k != 'cancel'}
+    st['errors'] = st['errors'][-20:]
+    return {**c, 'state': st, 'dest_ok': bool(c['dest']) and os.path.isdir(c['dest']), 'priv_count': len(priv_conf()['folders']),
+            'roots': len(lib.folders())}
+
+
+def backup_start(auto=False):
+    c = backup_conf()
+    ex = [] if c['priv'] else priv_conf()['folders']
+    roots = lib.folders()
+    if not roots:
+        raise ValueError('読み込むフォルダがまだありません')
+    return backup.start(lib, roots, c['dest'], ex, c['mirror'], DATA, auto=auto)
+
+
+def backup_auto_loop():
+    """自動のバックアップ：コピー先がつながっていて、前から 20 時間たっていれば（取り込み・バックアップ中は待つ）"""
+    time.sleep(int(os.environ.get('KASANE_BACKUP_FIRST', '120')))
+    while True:
+        try:
+            c = backup_conf()
+            last = (c['last'] or {}).get('at') or 0
+            if c['auto'] and c['dest'] and os.path.isdir(c['dest']) and time.time() - last > 20 * 3600 \
+                    and not backup.STATE['running'] and not importer.STATE['running'] and lib.folders():
+                print('自動のバックアップを始めます', flush=True)
+                backup_start(auto=True)
+        except Exception as e:
+            print('自動のバックアップ:', e, flush=True)
+        time.sleep(int(os.environ.get('KASANE_BACKUP_EVERY', '600')))
 
 
 # ---------- デスクトップの背景（Kasane の写真で、決めた間隔ごとに替える） ----------
@@ -800,6 +839,8 @@ class Handler(BaseHTTPRequestHandler):
             if not p:
                 raise ApiError(404, 'ありません')
             return self._file(p, 'image/jpeg', 'max-age=86400, immutable')
+        if path == '/api/backup':
+            return self._json(backup_status())
         if path == '/api/tray':
             return self._json({'close': bool(lib.get_setting('tray_close', True))})
         if path == '/api/autostart':
@@ -1004,6 +1045,39 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/desk/hello':
             WALL.desk_hello(str(b.get('mon') or ''), b)
             return self._json({'ok': True})
+        if path == '/api/backup':
+            # 設定（dest・mirror・priv・auto）、action：pick（フォルダを選ぶ）・start・cancel
+            a = b.get('action')
+            if a == 'cancel':
+                backup.STATE['cancel'] = True
+                return self._json(backup_status())
+            c = backup_conf()
+            if a == 'pick':
+                if not hooks['pick_folder']:
+                    raise ApiError(400, 'ブラウザで開いているときは、フォルダの場所を入れてください')
+                p = hooks['pick_folder']()
+                if not p:
+                    return self._json(backup_status())
+                b = {**b, 'dest': p}
+            if 'dest' in b:
+                d = os.path.abspath(str(b['dest']).strip().strip('"')) if str(b['dest']).strip() else ''
+                if d:
+                    try:
+                        backup.check_dest(d, lib.folders(), DATA)
+                    except ValueError as e:
+                        raise ApiError(400, str(e))
+                c['dest'] = d
+            for k in ('mirror', 'priv', 'auto'):
+                if k in b:
+                    c[k] = bool(b[k])
+            lib.set_setting('backup', c)
+            if a == 'start':
+                try:
+                    if not backup_start():
+                        raise ApiError(409, 'もうバックアップしています')
+                except ValueError as e:
+                    raise ApiError(400, str(e))
+            return self._json(backup_status())
         if path == '/api/tray':   # ✕ で閉じたらタスクトレイにしまう
             if 'close' in b:
                 lib.set_setting('tray_close', bool(b['close']))
@@ -1759,6 +1833,7 @@ def create_server():
     wc = WALL.conf()
     if wc['on'] or wc['accent_saved']:
         WALL.start()   # デスクトップの背景を替える（タスクバーの色を戻し忘れていれば戻す）
+    threading.Thread(target=backup_auto_loop, daemon=True, name='backup-auto').start()
     import atexit
     atexit.register(WALL.shutdown)   # アイコンの後ろの窓を止める
     return server

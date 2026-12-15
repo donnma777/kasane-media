@@ -1241,6 +1241,7 @@ async function drawTools() {
     $('#autoNote').textContent = (a.stale ? 'ショートカットの行き先がこの Kasane と違います（オンにし直すと直ります）。' : '') + 'Windows の「設定 → アプリ → スタートアップ」にも出るので、そちらからも止められます。';
   } catch { }
   try { $('#trayClose').checked = (await api('/api/tray')).close; } catch { }
+  try { drawBackup(await api('/api/backup')); } catch { }
   try { drawWall(await api('/api/wallpaper')); } catch { }
 }
 const WP = { sel: null, w: null, t: 0 };
@@ -1298,6 +1299,41 @@ function drawWall(w) {
   clearTimeout(WP.t);   // 開いているあいだは、ときどき見直す
   if (w.on) WP.t = setTimeout(() => { if ($('#wpBox').offsetParent) api('/api/wallpaper').then(drawWall).catch(() => { }); }, 5000);
 }
+// ---------- バックアップ ----------
+const BK = { t: 0 };
+const fmtBytes = n => n < 1024 ** 2 ? `${Math.round(n / 1024)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`;
+function drawBackup(b) {
+  if (document.activeElement !== $('#bkDest')) $('#bkDest').value = b.dest || '';
+  $('#bkMirror').checked = b.mirror; $('#bkPriv').checked = b.priv; $('#bkAuto').checked = b.auto;
+  $('#bkPrivRow').hidden = !b.priv_count && !b.priv;
+  $('#bkPick').hidden = !S.canPick;
+  $('#bkDestNote').textContent = !b.dest ? '外付けの HDD・USB メモリ・NAS などのフォルダを選んでください。' : b.dest_ok ? '' : 'いまはコピー先が見つかりません（外付けのドライブならつないでください）。';
+  const st = b.state, run = st.running;
+  $('#bkRun').hidden = run; $('#bkCancel').hidden = !run; $('#bkRun').disabled = !b.dest_ok || !b.roots;
+  $('#bkBar').hidden = !run;
+  if (run) {
+    if (st.phase === 'copy' && st.bytes_total) { $('#bkBar').max = st.bytes_total; $('#bkBar').value = st.bytes_done; }
+    else if (st.total) { $('#bkBar').max = st.total; $('#bkBar').value = st.done; } else $('#bkBar').removeAttribute('value');
+  }
+  $('#bkText').className = st.error ? 'err-text' : 'muted';
+  $('#bkText').textContent = run ? ({ plan: `調べています…（${st.done.toLocaleString()} 件）`, copy: `コピーしています ${st.done.toLocaleString()} / ${st.total.toLocaleString()} 件（${fmtBytes(st.bytes_done)} / ${fmtBytes(st.bytes_total)}）`,
+    remove: `元で消したものを片付けています ${st.done} / ${st.total} 件`, data: 'Kasane のデータを保存しています…' }[st.phase] || '準備しています…') + (st.auto ? '（自動）' : '')
+    : st.error || '';
+  const L = b.last;
+  $('#bkLast').textContent = L ? `前回：${new Date(L.at * 1000).toLocaleString()}${L.auto ? '（自動）' : ''}　${L.copied ? `${L.copied.toLocaleString()} 件コピー（${fmtBytes(L.bytes)}）` : '変わったものはありませんでした'}${L.removed ? `・${L.removed} 件を「_消したもの」へ` : ''}${L.errors ? `・${L.errors} 件コピーできませんでした` : ''}` : 'まだバックアップしていません。';
+  if (run && st.errors.length) $('#bkLast').textContent += `　（コピーできないもの ${st.errors.length} 件：${st.errors[st.errors.length - 1]}）`;
+  clearTimeout(BK.t);
+  if (run || $('#bkDest').offsetParent) BK.t = setTimeout(() => { if ($('#bkDest').offsetParent) api('/api/backup').then(drawBackup).catch(() => { }); }, run ? 800 : 8000);
+}
+async function setBackup(body) { try { drawBackup(await api('/api/backup', body)); return true; } catch (e) { toast(e.message, true); api('/api/backup').then(drawBackup).catch(() => { }); return false; } }
+$('#bkDest').onchange = e => setBackup({ dest: e.target.value });
+$('#bkPick').onclick = () => setBackup({ action: 'pick' });
+$('#bkMirror').onchange = e => setBackup({ mirror: e.target.checked });
+$('#bkPriv').onchange = e => setBackup({ priv: e.target.checked });
+$('#bkAuto').onchange = e => setBackup({ auto: e.target.checked });
+$('#bkRun').onclick = async () => { if (await setBackup({ action: 'start' })) toast('バックアップを始めました'); };
+$('#bkCancel').onclick = () => setBackup({ action: 'cancel' });
+
 async function setWall(body) { try { drawWall(await api('/api/wallpaper', body)); } catch (e) { toast(e.message, true); } }
 async function setAuto(body) {
   try { await api('/api/autostart', body); } catch (e) { toast(e.message, true); }

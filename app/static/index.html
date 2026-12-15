@@ -213,6 +213,17 @@
     </div>
     <p class="muted">Kasane を開いているあいだだけ替わります。隠すフォルダ・非表示にしたものは使いません。背景にしている写真を隠したときは、すぐ別の写真に替えます。次の写真は前もって作っておくので、替わるときに重くなりにくくしてあります。</p>
 
+    <h3>バックアップ</h3>
+    <div class="row"><span>コピー先</span><input type="text" id="bkDest" placeholder="例：E:\写真のバックアップ" style="flex:1;min-width:240px"><button id="bkPick">選ぶ…</button></div>
+    <p class="muted small" id="bkDestNote"></p>
+    <label class="chk"><input type="checkbox" id="bkMirror"> 元で消したファイルは、コピー先からも消す（すぐは消さず、コピー先の「_消したもの」フォルダへ移す）</label>
+    <label class="chk" id="bkPrivRow"><input type="checkbox" id="bkPriv"> 隠すフォルダも入れる（コピー先では隠れずに、ふつうに見えます）</label>
+    <label class="chk"><input type="checkbox" id="bkAuto"> コピー先がつながっていれば、1 日 1 回 自動でバックアップする（Kasane を開いているあいだ）</label>
+    <div class="row"><button id="bkRun" class="primary">今すぐバックアップ</button><button id="bkCancel" hidden>やめる</button><span class="muted" id="bkText"></span></div>
+    <progress id="bkBar" max="1" value="0" hidden style="width:100%"></progress>
+    <p class="muted small" id="bkLast"></p>
+    <p class="muted small">読み込んでいるフォルダの写真・動画を、フォルダの形のままコピーします。2 回目からは増えた・変わったものだけです。★・お気に入り・ラベル・アルバム・直した日付など Kasane のデータは、コピー先の「_Kasane のデータ」に入ります。コピーしているあいだも Kasane は使えます（ほかの作業の邪魔をしないよう、控えめな速さで動きます）。</p>
+
     <h3>スライドショー</h3>
     <div class="row"><span>写真を出す時間</span><select id="ssSec"><option value="3">3 秒</option><option value="4">4 秒</option><option value="6">6 秒</option><option value="10">10 秒</option><option value="20">20 秒</option><option value="60">1 分</option></select></div>
     <div class="row"><span>動画</span><select id="ssVideo"><option value="full">最後まで流す</option><option value="10">はじめの 10 秒だけ</option><option value="30">はじめの 30 秒だけ</option><option value="skip">動画は飛ばす</option></select></div>
