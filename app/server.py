@@ -569,6 +569,13 @@ def default_import_dest():
     return lib.get_setting('import_dest') or os.path.join(os.path.expanduser('~'), 'Pictures', 'Kasane')
 
 
+def import_conf(sid):
+    """取り込み元（スマホ・SD カード）ごとに覚えた入れ方。初めての機器は、最後に使った入れ方"""
+    c = (lib.get_setting('import_dests') or {}).get(sid) or {}
+    return {'dest': c.get('dest') or default_import_dest(), 'video_dest': c.get('video_dest') or '',
+            'pattern': c.get('pattern') or lib.get_setting('import_pattern') or 'month', 'saved': bool(c)}
+
+
 def labels_all():
     out = {}
     for m in lib.all():
@@ -891,8 +898,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/export':
             return self._json(export.STATE)
         if path == '/api/import/sources':
-            return self._json({**importer.sources(), 'dest': default_import_dest(),
-                               'pattern': lib.get_setting('import_pattern') or 'month'})
+            r = importer.sources()
+            for x in r['list']:
+                x['conf'] = import_conf(x['id'])
+            return self._json({**r, 'dest': default_import_dest(), 'pattern': lib.get_setting('import_pattern') or 'month'})
         if path == '/api/import':
             return self._json(importer.STATE)
         if path == '/api/lan':
@@ -1287,11 +1296,21 @@ class Handler(BaseHTTPRequestHandler):
                 if not dest:
                     return self._json({'ok': False})
             dest = os.path.abspath(dest)
+            vdest = os.path.abspath(str(b['video_dest']).strip()) if str(b.get('video_dest') or '').strip() else ''
+            if vdest and os.path.normcase(vdest) == os.path.normcase(dest):
+                vdest = ''
             pattern = b.get('pattern') if b.get('pattern') in importer.PATTERNS else 'month'
             lib.set_setting('import_dest', dest)
             lib.set_setting('import_pattern', pattern)
+            src = importer.planned_source()
+            if src:   # この機器の入れ方として覚える
+                ds = dict(lib.get_setting('import_dests') or {})
+                ds[src['id']] = {'dest': dest, 'video_dest': vdest, 'pattern': pattern, 'label': src['label']}
+                lib.set_setting('import_dests', ds)
             ensure_library_folder(dest)
-            return self._json({'ok': importer.start(lib, dest, pattern, on_done=start_scan), 'dest': dest})
+            if vdest:
+                ensure_library_folder(vdest)
+            return self._json({'ok': importer.start(lib, dest, pattern, on_done=start_scan, video_dest=vdest), 'dest': dest, 'video_dest': vdest})
         if path == '/api/import/pick':
             # 取り込み先を選ぶだけ
             p = hooks['pick_folder']() if hooks['pick_folder'] else ''

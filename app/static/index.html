@@ -297,15 +297,18 @@
 <div id="importDlg" class="modal" hidden>
   <div class="dlg wide">
     <h2>スマホから取り込む</h2>
-    <p class="muted">USB でつないだスマホ・SD カードの写真・動画を、撮った日のフォルダへコピーします。スマホの中は変えません。一度取り込んだものは飛ばします。</p>
+    <p class="muted">USB でつないだスマホ・SD カードの写真・動画を、撮った日のフォルダへコピーします。スマホの中は変えません。一度取り込んだものと、名前が違っても中身が同じものがもうあれば飛ばします。</p>
     <p class="muted small">Android は通知から「ファイル転送」に、iPhone は「このコンピュータを信頼」を押してロックを外してください。</p>
     <div id="impSources" class="imp-sources"></div>
     <div class="row"><button id="impRefresh" class="ghost">探し直す</button><span class="sp"></span><button id="impScan" class="primary">中を調べる</button></div>
     <div id="impPlan" hidden>
       <p id="impPlanText"></p>
       <div class="row"><span>入れる場所</span><span id="impDest" class="mono grow"></span><button id="impPick" class="ghost">変える</button></div>
+      <label class="chk"><input type="checkbox" id="impVidOn"> 動画は別の場所に入れる</label>
+      <div class="row" id="impVidRow" hidden><span>動画の場所</span><span id="impVidDest" class="mono grow"></span><button id="impVidPick" class="ghost">変える</button></div>
       <div class="row"><span>フォルダの分け方</span><select id="impPattern">
         <option value="month">年 › 月（2025 › 2025-03）</option><option value="day">年 › 日（2025 › 2025-03-15）</option><option value="flat">月だけ（2025-03）</option></select></div>
+      <p class="muted small" id="impConfNote"></p>
     </div>
     <div id="impProg" hidden><div class="bar"><i></i></div><p class="muted" id="impProgText"></p></div>
     <div class="row end"><button id="impNo">閉じる</button><button id="impYes" class="primary" hidden>取り込む</button></div>

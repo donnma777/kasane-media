@@ -2118,12 +2118,40 @@ async function drawSources() {
   $('#impSources').innerHTML = '<p class="muted">探しています…</p>';
   let r;
   try { r = await api('/api/import/sources'); } catch (e) { toast(e.message, true); return; }
+  S.impSrcs = r.list;
   S.impDest = r.dest; $('#impPattern').value = r.pattern; $('#impDest').textContent = r.dest;
   $('#impSources').innerHTML = (r.list.map((s, i) => `<label class="src"><input type="radio" name="impSrc" value="${esc(s.id)}"${i ? '' : ' checked'}> ${esc(s.label)}</label>`).join('')
     || '<p class="muted">スマホ・SD カードが見つかりません。USB でつないで「探し直す」を押してください。</p>')
     + r.waiting.map(n => `<p class="muted">「${esc(n)}」は中が見えません。スマホのロックを外して、USB の使い方を「ファイル転送」（iPhone は「信頼」）にしてください。</p>`).join('');
   $('#impScan').disabled = !r.list.length;
+  impUseConf();
 }
+// 取り込み元（スマホ・SD カード）ごとに覚えた入れ方を出す
+function impUseConf() {
+  const s = (S.impSrcs || []).find(x => x.id === $('[name=impSrc]:checked')?.value);
+  if (!s) return;
+  const c = s.conf;
+  S.impDest = c.dest; S.impVidDest = c.video_dest || '';
+  $('#impDest').textContent = c.dest; $('#impPattern').value = c.pattern;
+  $('#impVidOn').checked = !!c.video_dest; $('#impVidRow').hidden = !c.video_dest; $('#impVidDest').textContent = c.video_dest || '';
+  $('#impConfNote').textContent = c.saved ? `「${s.label}」で前に使った入れ方です。変えると、次からはその入れ方になります。` : `ここで決めた入れ方を「${s.label}」用に覚えます。`;
+}
+$('#impSources').onchange = impUseConf;
+async function impPickDir(cur) {
+  const r = await api('/api/import/pick', {});
+  if (r.dest) return r.dest;
+  if (!S.canPick) return await ask('入れる場所（フォルダ）', '決める', { value: cur });
+  return '';
+}
+$('#impVidOn').onchange = async e => {
+  if (e.target.checked && !S.impVidDest) {
+    const v = await impPickDir(S.impDest.replace(/[^\\]+$/, '動画'));
+    if (!v) { e.target.checked = false; return; }
+    S.impVidDest = v; $('#impVidDest').textContent = v;
+  }
+  $('#impVidRow').hidden = !e.target.checked;
+};
+$('#impVidPick').onclick = async () => { const v = await impPickDir(S.impVidDest); if (v) { S.impVidDest = v; $('#impVidDest').textContent = v; } };
 $('#btnImport').onclick = openImport;
 $('#impRefresh').onclick = drawSources;
 $('#impNo').onclick = () => { $('#importDlg').hidden = true; };
@@ -2134,13 +2162,9 @@ $('#impScan').onclick = async () => {
   $('#impProg').hidden = false; $('#impPlan').hidden = true; $('#impYes').hidden = true;
   S.importWatch = 'scan'; poll();
 };
-$('#impPick').onclick = async () => {
-  const r = await api('/api/import/pick', {});
-  if (r.dest) { S.impDest = r.dest; $('#impDest').textContent = r.dest; }
-  else if (!S.canPick) { const v = await ask('入れる場所（フォルダ）', '決める', { value: S.impDest }); if (v) { S.impDest = v; $('#impDest').textContent = v; } }
-};
+$('#impPick').onclick = async () => { const v = await impPickDir(S.impDest); if (v) { S.impDest = v; $('#impDest').textContent = v; } };
 $('#impYes').onclick = async () => {
-  try { await api('/api/import/start', { dest: S.impDest, pattern: $('#impPattern').value }); } catch (e) { toast(e.message, true); return; }
+  try { await api('/api/import/start', { dest: S.impDest, video_dest: $('#impVidOn').checked ? S.impVidDest : '', pattern: $('#impPattern').value }); } catch (e) { toast(e.message, true); return; }
   $('#impYes').hidden = true; $('#impProg').hidden = false;
   S.importWatch = 'copy'; poll();
 };
@@ -2174,7 +2198,7 @@ function watchJobs(st) {
         $('#impYes').hidden = !p.new;
       } else if (mode === 'copy') {
         $('#importDlg').hidden = true;
-        toast(`${im.copied}件 取り込みました${im.skipped ? `（もうあった ${im.skipped}件は飛ばしました）` : ''}${im.errors.length ? `・できなかったもの ${im.errors.length}件` : ''}`, !!im.errors.length);
+        toast(`${im.copied}件 取り込みました${im.skipped || im.same ? `（もうあった ${im.skipped + im.same}件は飛ばしました${im.same ? `。うち名前が違って中身が同じもの ${im.same}件` : ''}）` : ''}${im.errors.length ? `・できなかったもの ${im.errors.length}件` : ''}`, !!im.errors.length);
       }
     }
   }

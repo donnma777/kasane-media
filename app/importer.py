@@ -1,5 +1,7 @@
 """スマホ・SD カードから取り込む：写真・動画を「撮った日のフォルダ」（2025\\2025-03 など）へコピーする。
 スマホの中は変えない（コピーするだけ）。一度取り込んだもの（場所と大きさで覚える）と、ライブラリにもうあるもの（名前と大きさ）は飛ばす。
+名前が違っても、ライブラリに同じ大きさのものがあれば中身を比べて、同じなら飛ばす（「重複を探す」と同じ比べ方）。
+動画だけ別の場所に入れることもできる（video_dest）。
 
 確かめるとき：環境変数 KASANE_TEST_DEVICE にフォルダを入れると、そのフォルダだけを「確かめ用のスマホ」として出し、
 本物のスマホ・ドライブは探さない（テストで本物の機械に触らないように）。"""
@@ -15,7 +17,7 @@ from datetime import datetime
 import media
 
 PATTERNS = {'month': ('%Y', '%Y-%m'), 'day': ('%Y', '%Y-%m-%d'), 'flat': ('%Y-%m',)}
-STATE = {'running': False, 'phase': '', 'done': 0, 'total': 0, 'copied': 0, 'skipped': 0, 'errors': [], 'error': '',
+STATE = {'running': False, 'phase': '', 'done': 0, 'total': 0, 'copied': 0, 'skipped': 0, 'same': 0, 'errors': [], 'error': '',
          'cancel': False, 'plan': None, 'dest': '', 'finished': 0}
 _lock = threading.Lock()
 _plan = {'source': None, 'items': []}
@@ -119,16 +121,66 @@ def _unique(path):
     return path
 
 
-def start(lib, dest, pattern='month', on_done=None):
-    """調べた分をコピーする（裏で）"""
+def planned_source():
+    """いま調べてある取り込み元（id・label）"""
+    s = _plan['source']
+    return {'id': s['id'], 'label': s['label']} if s else None
+
+
+class SameIndex:
+    """ライブラリの中身と比べる（大きさが同じものだけ。先頭と末尾で見当をつけて、全部を読んで確かめる）"""
+    def __init__(self, lib):
+        import dups
+        self.lib, self.dups = lib, dups
+        self.by_size = {}
+        for m in lib.all():
+            if m['size']:
+                self.by_size.setdefault(m['size'], []).append(m)
+
+    def find(self, path, size):
+        cands = self.by_size.get(size) or []
+        if not cands:
+            return None
+        q = self.dups._quick(path, size)
+        full = None
+        for m in cands:
+            try:
+                if self.dups._quick(m['path'], size) != q:
+                    continue
+                key = f"{m['size']}:{int(m.get('mtime') or 0)}"
+                h = m.get('hash') if m.get('hash_key') == key else None
+                if not h:
+                    h = self.dups._full(m['path'])
+                    if m.get('id'):
+                        self.lib.set_hash(m['id'], key, h)
+                        m['hash'], m['hash_key'] = h, key
+                full = full or self.dups._full(path)
+                if h == full:
+                    return m
+            except OSError:
+                continue
+        return None
+
+    def add(self, path, size):
+        """今回取り込んだもの（同じ写真が 2 回入っていても 1 つだけに）"""
+        self.by_size.setdefault(size, []).append({'path': path, 'size': size, 'mtime': os.path.getmtime(path)})
+
+
+def start(lib, dest, pattern='month', on_done=None, video_dest=''):
+    """調べた分をコピーする（裏で）。video_dest があれば動画はそちらへ"""
     with _lock:
         if STATE['running'] or not _plan['source']:
             return False
         items, src = list(_plan['items']), _plan['source']
-        STATE.update(running=True, phase='取り込んでいます', done=0, total=len(items), copied=0, skipped=0, errors=[], error='', cancel=False, dest=dest)
+        STATE.update(running=True, phase='取り込んでいます', done=0, total=len(items), copied=0, skipped=0, same=0, errors=[], error='', cancel=False, dest=dest)
     fmt = PATTERNS.get(pattern, PATTERNS['month'])
 
     def run():
+        try:
+            same = SameIndex(lib)
+        except Exception as e:
+            print('中身を比べる準備ができませんでした:', e, flush=True)
+            same = None
         tmpdir = os.path.join(dest, '.kasane-import')
         try:
             os.makedirs(tmpdir, exist_ok=True)
@@ -142,10 +194,20 @@ def start(lib, dest, pattern='month', on_done=None):
                         wpd.copy(src, it['oid'], tmp)
                     else:
                         shutil.copy2(it['path'], tmp)
+                    size = os.path.getsize(tmp)
+                    hit = same.find(tmp, size) if same else None
+                    if hit:   # 名前が違っても、中身が同じものがもうある
+                        os.remove(tmp)
+                        STATE['same'] += 1
+                        lib.mark_imported(_key(src, it), hit['path'])
+                        STATE['done'] += 1
+                        continue
                     meta = media.read_meta(tmp, os.stat(tmp))
                     ts = meta['taken']
                     d = datetime.fromtimestamp(ts)
-                    folder = os.path.join(dest, *(d.strftime(f) for f in fmt))
+                    is_video = os.path.splitext(it['name'])[1].lower() in media.VIDEO_EXTS
+                    base = video_dest if is_video and video_dest else dest
+                    folder = os.path.join(base, *(d.strftime(f) for f in fmt))
                     os.makedirs(folder, exist_ok=True)
                     final = os.path.join(folder, it['name'])
                     if os.path.exists(final) and os.path.getsize(final) == it['size']:
@@ -153,10 +215,15 @@ def start(lib, dest, pattern='month', on_done=None):
                         STATE['skipped'] += 1
                     else:
                         final = _unique(final)
-                        os.replace(tmp, final)
+                        if os.path.splitdrive(final)[0].lower() == os.path.splitdrive(tmp)[0].lower():
+                            os.replace(tmp, final)
+                        else:   # 動画の場所が別のドライブ
+                            shutil.move(tmp, final)
                         if src['kind'] == 'wpd' or meta['taken_src'] == 'name':
                             os.utime(final, (ts, ts))   # ファイルの日付も撮った日に（スマホから読むと「今」になるため）
                         STATE['copied'] += 1
+                        if same:
+                            same.add(final, size)
                     lib.mark_imported(_key(src, it), final)
                 except Exception as e:
                     STATE['errors'].append(f"{it['name']}：{e}")
