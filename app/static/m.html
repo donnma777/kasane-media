@@ -206,6 +206,7 @@ async function load(keep) {
   if (S.tab === 'albums' && !S.albums.length) S.tab = 'photos';
   if (S.album && !S.albums.some(a => a.id === S.album)) S.album = null;
   S.edit = !!r.edit;
+  S.guest = !!r.guest;   // ゲスト用の QR コードから見ているとき（見出しに出す）
   $('#btnUp').hidden = !S.upload; $('#btnSel').hidden = !S.download && !S.edit;
   $('#selSave').hidden = !S.download; $('#selStar').hidden = $('#selLbl').hidden = !S.edit;
   $('#tabLbl').hidden = !S.all.some(m => m.labels.length);
@@ -334,7 +335,7 @@ function show(keep) {
     const list = pool().filter(m => m.cap);
     main.innerHTML = hit(list) + grid(list, true);
   } else {
-    $('#title').textContent = S.only ? '隠したもの' : 'Kasane';
+    $('#title').textContent = S.only ? '隠したもの' : S.guest ? 'Kasane（ゲスト）' : 'Kasane';
     const list = pool();
     main.innerHTML = hit(list) + (filtering() && !list.length ? '<p class="msg">見つかりませんでした。</p>' : grid(list, true));
   }

@@ -1631,7 +1631,10 @@ LAN_PORT = 8790
 
 class LanView:
     """設定でオンにしたときだけ、家のネットの住所でスマホ用の「見るだけ」の画面を出す。設定は lib の lan_view：
-    {on, host, port, token, scope（all・fav・albums）, albums（見せるアルバムの id）, download（元のファイルを保存できる）}"""
+    {on, host, port, token, scope（all・fav・albums）, albums（見せるアルバムの id）, download（元のファイルを保存できる）}
+    guest：ゲスト用の QR（自分用とは別の合言葉）{on, token, scope, albums, download, until（0＝ずっと）}。
+    ゲストは見るだけ（★・ラベルの変更・送る・隠したものを開くはできない）。隠したもの・ラベル・場所の名前は出さない"""
+    GUEST = {'on': False, 'token': '', 'scope': 'fav', 'albums': [], 'download': False, 'until': 0}
     def __init__(self):
         self.server = None
         self.error = ''
@@ -1640,9 +1643,16 @@ class LanView:
         self.dlna_error = ''
 
     def conf(self):
-        return {'on': False, 'host': '', 'port': LAN_PORT, 'token': '', 'scope': 'all', 'albums': [], 'download': False, 'upload': False, 'priv': False, 'places': False, 'edit': False,
-                'dlna': False, 'dlna_uuid': '',
-                **(lib.get_setting('lan_view') or {})}
+        c = {'on': False, 'host': '', 'port': LAN_PORT, 'token': '', 'scope': 'all', 'albums': [], 'download': False, 'upload': False, 'priv': False, 'places': False, 'edit': False,
+             'dlna': False, 'dlna_uuid': '',
+             **(lib.get_setting('lan_view') or {})}
+        c['guest'] = {**self.GUEST, **(c.get('guest') or {})}
+        return c
+
+    @staticmethod
+    def guest_live(g, now=None):
+        """ゲスト用の QR がいま使えるか（オン・合言葉あり・期限の前）"""
+        return bool(g['on'] and g['token']) and (not g['until'] or (now or time.time()) < g['until'])
 
     @staticmethod
     def dlna_name():
@@ -1686,7 +1696,11 @@ class LanView:
     def status(self):
         c = self.conf()
         url = f"http://{c['host']}:{c['port']}/m?k={c['token']}" if c['host'] and c['token'] else ''
-        return {**{k: c[k] for k in ('on', 'host', 'port', 'scope', 'albums', 'download', 'upload', 'priv', 'places', 'edit', 'dlna')}, 'url': url,
+        g = c['guest']
+        gurl = f"http://{c['host']}:{c['port']}/m?k={g['token']}" if c['host'] and g['token'] and g['on'] else ''
+        guest = {**{k: g[k] for k in ('on', 'scope', 'albums', 'download', 'until')}, 'url': gurl,
+                 'expired': bool(g['on'] and g['until'] and time.time() >= g['until'])}
+        return {**{k: c[k] for k in ('on', 'host', 'port', 'scope', 'albums', 'download', 'upload', 'priv', 'places', 'edit', 'dlna')}, 'url': url, 'guest': guest,
                 'running': self.server is not None, 'error': self.error, 'addresses': self.addresses(),
                 'dlna_name': self.dlna_name(), 'dlna_running': bool(self.ssdp), 'dlna_error': self.dlna_error}
 
@@ -1755,6 +1769,26 @@ class LanView:
             if c['dlna'] and not c['dlna_uuid']:
                 import uuid as uuid_mod
                 c['dlna_uuid'] = str(uuid_mod.uuid4())
+        if isinstance(body.get('guest'), dict):   # ゲスト用の QR
+            gb, g = body['guest'], c['guest']
+            if 'on' in gb:
+                g['on'] = bool(gb['on'])
+            if gb.get('new_token') or (g['on'] and not g['token']):
+                g['token'] = secrets.token_urlsafe(18)   # 作り直すと前に渡したゲスト用の QR は使えなくなる
+            if gb.get('scope') in ('all', 'fav', 'albums'):
+                g['scope'] = gb['scope']
+            if isinstance(gb.get('albums'), list):
+                g['albums'] = [int(x) for x in gb['albums'] if str(x).isdigit()]
+            if 'download' in gb:
+                g['download'] = bool(gb['download'])
+            if gb.get('period') in ('day', 'week', 'forever'):   # 期限：今日だけ（今日の終わりまで）・1 週間・ずっと
+                now = time.time()
+                if gb['period'] == 'day':
+                    t = time.localtime(now)
+                    g['until'] = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 23, 59, 59, 0, 0, -1))
+                else:
+                    g['until'] = now + 7 * 86400 if gb['period'] == 'week' else 0
+            c['guest'] = g
         if 'on' in body:
             c['on'] = bool(body['on'])
         if c['on'] and not c['host']:
@@ -1769,9 +1803,13 @@ class LanView:
         self.sync_dlna()
         return self.status()
 
-    def shown(self, unlocked=False):
-        """見せる写真・動画（並べる順）とアルバム。unlocked：暗証番号を入れたあと（隠すフォルダ・非表示のものも出す）"""
+    def shown(self, unlocked=False, guest=False):
+        """見せる写真・動画（並べる順）とアルバム。unlocked：暗証番号を入れたあと（隠すフォルダ・非表示のものも出す）。
+        guest：ゲスト用の QR から（ゲスト用の見せる範囲。隠したものは出さない）"""
         c = self.conf()
+        if guest:
+            c = {**c, 'scope': c['guest']['scope'], 'albums': c['guest']['albums']}
+            unlocked = False
         everything = lib.all()
         ms = [m for m in visible(everything, always=True) if not m['hidden']]   # 非表示・隠すフォルダのものは見せない
         secret = [m for m in everything if m['hidden'] or is_priv(m)] if unlocked else []
@@ -1801,10 +1839,13 @@ LAN = LanView()
 class MobileHandler(Handler):
     """家のネットから見る窓口（見るだけ）。出すのはスマホ用の画面・一覧・サムネイル・大きい絵（位置の情報なし）・動画だけ。
     画面のほかは合言葉（k）がないと何も返さない。Kasane のふつうの画面・API は出さない"""
+    guest, unlocked, sid = False, False, ''   # 合言葉を確かめる前（画面・DLNA）の決まりの値
+
     def _check(self, write):
         url = urlparse(self.path)
         c = LAN.conf()
         self._dlna_media = self._dlna_server = False   # 同じつながりで続けて来るので、毎回もどす
+        self.guest, self.unlocked, self.sid = False, False, ''
         if url.path.startswith('/dlna/'):
             return   # DLNA：合言葉のしくみがない。オンのときだけ（中で確かめる）。隠したものは出さない・見るだけ
         if write and not (url.path == '/m/upload' and c['upload'] or url.path in ('/m/unlock', '/m/lock') and c['priv'] or url.path == '/m/edit' and c['edit']):
@@ -1813,10 +1854,20 @@ class MobileHandler(Handler):
             return
         qs = parse_qs(url.query)
         key = str(self.headers.get('X-Kasane-Key') or (qs.get('k') or [''])[0])
-        if not (c['token'] and secrets.compare_digest(key, c['token'])):
+        g = c['guest']
+        self.guest = False
+        if c['token'] and secrets.compare_digest(key, c['token']):
+            pass
+        elif g['on'] and g['token'] and secrets.compare_digest(key, g['token']):
+            if not LAN.guest_live(g):
+                raise ApiError(403, 'ゲスト用の QR コードの期限が切れました（PC の Kasane を使っている人に、新しい QR コードをもらってください）')
+            if write:
+                raise ApiError(403, '見るだけです')   # ゲストは、送る・★やラベルを変える・隠したものを開くができない
+            self.guest = True
+        else:
             raise ApiError(403, '合言葉が違います（QR コードを読み直してください）')
-        self.sid = str(self.headers.get('X-Kasane-Unlock') or (qs.get('u') or [''])[0])
-        self.unlocked = m_unlocked(self.sid)
+        self.sid = '' if self.guest else str(self.headers.get('X-Kasane-Unlock') or (qs.get('u') or [''])[0])
+        self.unlocked = False if self.guest else m_unlocked(self.sid)
 
     # ---------- DLNA（テレビ・ゲーム機など） ----------
     def end_headers(self):
@@ -1936,7 +1987,7 @@ class MobileHandler(Handler):
             return self._json({'ok': True})
         if path == '/m/edit':
             # ★・お気に入り・ラベル。スマホに見せているものだけ（隠したものは開いているときだけ）
-            shown = {m['id'] for m in LAN.shown(self.unlocked)[0]}
+            shown = {m['id'] for m in LAN.shown(self.unlocked, self.guest)[0]}
             ids = [int(i) for i in b.get('ids') or [] if str(i).isdigit() and int(i) in shown][:5000]
             if not ids:
                 raise ApiError(404, '変えられるものがありません')
@@ -2030,6 +2081,10 @@ class MobileHandler(Handler):
                 used.add(a.lower())
                 z.write(m['path'], a)
 
+    def _can_download(self):
+        c = LAN.conf()
+        return bool(c['guest']['download'] if self.guest else c['download'])
+
     def route_get(self, path, q):
         if path.startswith('/dlna/'):
             return self.dlna_get(path)
@@ -2041,9 +2096,10 @@ class MobileHandler(Handler):
             return self._json({'name': 'Kasane', 'short_name': 'Kasane', 'start_url': '/m', 'display': 'standalone',
                                'background_color': '#121318', 'theme_color': '#121318',
                                'icons': [{'src': '/static/icon.png', 'sizes': '256x256', 'type': 'image/png'}]})
-        ms, albums = LAN.shown(self.unlocked)
+        ms, albums = LAN.shown(self.unlocked, self.guest)
+        dl = self._can_download()
         if path == '/m/zip':
-            if not LAN.conf()['download']:
+            if not dl:
                 raise ApiError(403, '元のファイルは保存できない設定です')
             byid = {m['id']: m for m in ms}
             aid = (q.get('album') or [''])[0]
@@ -2065,7 +2121,7 @@ class MobileHandler(Handler):
             dirs, dix = [], {}
             labels, lix = [], {}
             places, pix = [''], {'': 0}
-            show_pl = bool(LAN.conf().get('places'))
+            show_pl = bool(LAN.conf().get('places')) and not self.guest   # ゲストには場所の名前を出さない
             rows = []
             for m in ms:
                 r = next((f for f in roots if _under(m['folder'], [f])), None)
@@ -2077,7 +2133,7 @@ class MobileHandler(Handler):
                     dirs.append(rel)
                 w, h = dims(m)
                 li = []
-                for x in m['labels'] or []:
+                for x in ([] if self.guest else m['labels'] or []):   # ゲストにはラベルを出さない
                     if x not in lix:
                         lix[x] = len(labels)
                         labels.append(x)
@@ -2091,12 +2147,14 @@ class MobileHandler(Handler):
                              1 if ('.' + m['ext']) in media.PLAYABLE else 0, dix[rel], 1 if m['hidden'] or is_priv(m) else 0,
                              m['rating'] or 0, li, pix[pl], cap_of(m)[0], m['name']])
             c = LAN.conf()
+            gs = self.guest
             return self._json({'fields': ['id', 'video', 'taken', 'w', 'h', 'dur', 'fav', 'mtime', 'rot', 'play', 'dir', 'sec',
                                           'rating', 'labels', 'pl', 'cap', 'name'], 'rows': rows, 'dirs': dirs,
                                'labels': labels, 'places': places,
-                               'upload': c['upload'], 'edit': bool(c.get('edit')), 'privok': bool(c['priv'] and priv_conf()['pin']), 'pin': bool(priv_conf()['pin']), 'unlocked': self.unlocked,
+                               'upload': c['upload'] and not gs, 'edit': bool(c.get('edit')) and not gs,
+                               'privok': bool(c['priv'] and priv_conf()['pin']) and not gs, 'pin': bool(priv_conf()['pin']) and not gs, 'unlocked': self.unlocked,
                                'albums': [{'id': a['id'], 'name': a['name'], 'cover': a['cover'], 'items': a['items']} for a in albums],
-                               'download': LAN.conf()['download'], 'ver': lib.version})
+                               'download': dl, 'ver': lib.version, 'guest': gs, 'until': c['guest']['until'] if gs else 0})
         m = re.fullmatch(r'/m/(thumb|preview|file)/(\d+)', path)
         if m:
             mid = int(m.group(2))
@@ -2104,7 +2162,7 @@ class MobileHandler(Handler):
             if not d:
                 raise ApiError(404, '見つかりません')
             if m.group(1) == 'file':
-                if d['kind'] != 'video' and not LAN.conf()['download']:
+                if d['kind'] != 'video' and not dl:
                     raise ApiError(403, '元のファイルは保存できない設定です')
                 ctype = (VIDEO_TYPES if d['kind'] == 'video' else IMAGE_TYPES).get(d['ext'], 'application/octet-stream')
                 cache = 'no-store' if is_priv(d) else 'max-age=3600'

@@ -171,7 +171,7 @@
   </section>
   <section data-sec="phone" hidden>
     <h3>スマホで見る</h3>
-    <p class="muted">家の Wi-Fi につないだスマホ・タブレットから、QR コードで写真・動画を見られます（見るだけ。家族に渡すときは見せる範囲を選んでください）。緯度・経度は送りません（場所の名前は、下の設定でオンにしたときだけ）。</p>
+    <p class="muted">家の Wi-Fi につないだスマホ・タブレットから、QR コードで写真・動画を見られます（家族・友だちに見せるときは、下の「ゲスト用の QR コード」を渡してください）。緯度・経度は送りません（場所の名前は、下の設定でオンにしたときだけ）。</p>
     <label class="chk"><input type="checkbox" id="lanOn"> スマホで見られるようにする</label>
     <div id="lanBox" hidden>
       <div class="row"><span>この PC の住所</span><select id="lanHost"></select><span class="sp"></span></div>
@@ -185,12 +185,30 @@
       <label class="chk"><input type="checkbox" id="lanDlna"> テレビ・ゲーム機などからも見られるようにする（DLNA）</label>
       <p class="muted small" id="lanDlnaNote"></p>
       <label class="chk"><input type="checkbox" id="lanPlace"> 場所（市区町村の名前）も見せる（「場所」のタブ・写真の情報に出ます。緯度・経度そのものは送りません）</label>
-      <label class="chk"><input type="checkbox" id="lanEdit"> スマホから ★・お気に入り・ラベルを変えられるようにする（PC の Kasane にそのまま入ります。家族に渡すときはオフのままに）</label>
+      <label class="chk"><input type="checkbox" id="lanEdit"> スマホから ★・お気に入り・ラベルを変えられるようにする（PC の Kasane にそのまま入ります。ゲスト用の QR コードからは変えられません）</label>
       <label class="chk"><input type="checkbox" id="lanUp"> スマホから写真・動画を送れるようにする（取り込み先のフォルダに、撮った日ごとに入ります）</label>
       <div class="lan-qr"><canvas id="lanQr" width="180" height="180"></canvas><div><p id="lanUrl" class="mono"></p><p id="lanErr" class="err-text"></p>
         <div class="row" id="lanUrlActs" hidden><button id="lanCopy">URL をコピー</button><button id="lanOpen">PC のブラウザで開く</button></div>
         <p class="muted small" id="lanUrlNote" hidden>この URL を知っている人は、家のネットからスマホで見る画面を開けます。人に送るときは気をつけてください（送ってしまったら「QR コードを作り直す」で使えなくできます）。</p>
         <button id="lanNew" class="ghost">QR コードを作り直す（前の QR は使えなくなる）</button></div></div>
+
+      <h4 class="bk-h">ゲスト用の QR コード（家族・友だちに見せる）</h4>
+      <p class="muted small">自分用とは別の QR コードです。ゲストは見るだけで、★・ラベルを変える・写真を送る・隠したものを開く はできません。隠すフォルダ・非表示にしたもの・ラベル・場所の名前は、どの設定でも出しません。</p>
+      <label class="chk"><input type="checkbox" id="lgOn"> ゲスト用の QR コードを使う</label>
+      <div id="lgBox" hidden>
+        <div class="row"><span>見せる範囲</span>
+          <label class="chk"><input type="radio" name="lgScope" value="all"> 全部</label>
+          <label class="chk"><input type="radio" name="lgScope" value="fav"> お気に入りだけ</label>
+          <label class="chk"><input type="radio" name="lgScope" value="albums"> 選んだアルバムだけ</label></div>
+        <div id="lgAlbums" class="lan-albums"></div>
+        <label class="chk"><input type="checkbox" id="lgDl"> 元のファイルを保存できるようにする</label>
+        <div class="row"><span>使える期間</span><select id="lgPeriod">
+          <option value="day">今日だけ</option><option value="week">1 週間</option><option value="forever">ずっと</option></select>
+          <span class="muted small" id="lgUntil"></span></div>
+        <div class="lan-qr"><canvas id="lgQr" width="180" height="180"></canvas><div><p id="lgUrl" class="mono"></p><p id="lgErr" class="err-text"></p>
+          <div class="row" id="lgActs" hidden><button id="lgCopy">URL をコピー</button></div>
+          <button id="lgNew" class="ghost">ゲスト用を作り直す（前に渡したゲスト用の QR は使えなくなる）</button></div></div>
+      </div>
     </div>
   </section>
   <section data-sec="priv" hidden>

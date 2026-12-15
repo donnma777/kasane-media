@@ -2561,7 +2561,41 @@ function drawLan(st) {
   g.clearRect(0, 0, cv.width, cv.height);
   cv.hidden = !(st.running && st.url);
   if (st.running && st.url) { try { QrCore.draw(g, QrCore.encode(st.url, 'M'), { margin: 2, fg: '#000000', bg: '#ffffff' }, cv.width); } catch (e) { console.error(e); } }
+  drawGuest(st);
 }
+// ゲスト用の QR コード：自分用とは別の合言葉。見るだけ・隠したもの・ラベル・場所の名前は出さない
+function drawGuest(st) {
+  const gs = st.guest || {};
+  $('#lgOn').checked = !!gs.on; $('#lgBox').hidden = !gs.on;
+  $$('[name=lgScope]').forEach(r => { r.checked = r.value === gs.scope; });
+  $('#lgAlbums').hidden = gs.scope !== 'albums';
+  $('#lgAlbums').innerHTML = S.albums.map(a => `<label class="chk"><input type="checkbox" data-lg-album="${a.id}"${(gs.albums || []).includes(a.id) ? ' checked' : ''}> ${esc(a.name)}</label>`).join('') || '<p class="muted">アルバムがまだありません。</p>';
+  $('#lgDl').checked = !!gs.download;
+  if (document.activeElement !== $('#lgPeriod')) $('#lgPeriod').value = !gs.until ? 'forever' : (gs.until - Date.now() / 1000 > 86400 ? 'week' : 'day');
+  $('#lgUntil').textContent = gs.expired ? '期限が切れています（期間を選び直すか、作り直してください）' : gs.until ? `${new Date(gs.until * 1000).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} まで` : '';
+  $('#lgUntil').className = gs.expired ? 'err-text small' : 'muted small';
+  const live = !!(st.running && gs.on && gs.url && !gs.expired);
+  $('#lgUrl').textContent = live ? gs.url : '';
+  $('#lgActs').hidden = !live;
+  $('#lgErr').textContent = gs.on && !st.running ? (st.error || 'スマホで見られるようにすると使えます') : '';
+  const cv = $('#lgQr'), g = cv.getContext('2d');
+  g.clearRect(0, 0, cv.width, cv.height);
+  cv.hidden = !live;
+  if (live) { try { QrCore.draw(g, QrCore.encode(gs.url, 'M'), { margin: 2, fg: '#000000', bg: '#ffffff' }, cv.width); } catch (e) { console.error(e); } }
+}
+const setGuest = g => setLan({ guest: g });
+$('#lgOn').onchange = e => setGuest(e.target.checked ? { on: true, period: $('#lgPeriod').value } : { on: false });
+$$('[name=lgScope]').forEach(r => { r.onchange = () => setGuest({ scope: r.value }); });
+$('#lgAlbums').onchange = () => setGuest({ albums: $$('[data-lg-album]:checked').map(x => +x.dataset.lgAlbum) });
+$('#lgDl').onchange = e => setGuest({ download: e.target.checked });
+$('#lgPeriod').onchange = e => setGuest({ period: e.target.value });
+$('#lgNew').onclick = async () => {
+  if (await ask('ゲスト用の QR コードを作り直します。前に渡したゲスト用の QR コードは使えなくなります。', '作り直す')) setGuest({ new_token: true, period: $('#lgPeriod').value });
+};
+$('#lgCopy').onclick = async () => {
+  const t = $('#lgUrl').textContent;
+  if (t && await copyText(t)) toast('ゲスト用の URL をコピーしました'); else toast('コピーできませんでした', true);
+};
 async function copyText(t) {   // WebView2 で clipboard が使えないときは、選んでコピー
   try { await navigator.clipboard.writeText(t); return true; } catch { }
   const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
