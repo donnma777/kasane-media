@@ -8,7 +8,7 @@
 
 | 手順 | すること |
 |---|---|
-| 1 | **[Kasane-win64.zip をダウンロード](https://github.com/donnma777/kasane-media/releases/download/v0.4.0/Kasane-win64.zip)**（[ほかの版は Releases](https://github.com/donnma777/kasane-media/releases)） |
+| 1 | **[Kasane-win64.zip をダウンロード](https://github.com/donnma777/kasane-media/releases/download/v0.5.0/Kasane-win64.zip)**（[ほかの版は Releases](https://github.com/donnma777/kasane-media/releases)） |
 | 2 | 落とした ZIP を右クリック →「すべて展開」で、好きな場所（ドキュメントなど）に展開する |
 | 3 | 展開したフォルダの中の `Kasane` フォルダを開いて、`Kasane.exe` をダブルクリック（初めて開くと、スタートメニューとデスクトップに「Kasane」ができる） |
 | 4 | 「フォルダを選ぶ」で、写真・動画の入っているフォルダを選ぶ |
