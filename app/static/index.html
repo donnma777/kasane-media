@@ -137,6 +137,26 @@
     <div class="row"><button id="btnAddFolder" class="primary">＋ フォルダを足す</button><input id="folderPath" placeholder="または場所を入れる（C:\Users\…\Pictures）" hidden><button id="btnAddPath" hidden>足す</button><span class="sp"></span><button id="btnRescan">読み込み直す</button></div>
       <label class="chk"><input type="checkbox" id="watchOn"> フォルダを見張る（写真・動画を入れたり消したりしたら、少し待ってから自動で読み込み直す）</label>
     <p class="muted small" id="watchNote"></p>
+
+    <h3>バックアップ</h3>
+    <p class="muted small">読み込んでいるフォルダを、外付けの HDD・USB メモリ・NAS などへフォルダの形のままコピーします。2 回目からは増えた・変わったものだけです。★・お気に入り・ラベル・アルバム・直した日付など Kasane のデータは、写真のコピー先の「_Kasane のデータ」に入ります。コピーしているあいだも Kasane は使えます（ほかの作業の邪魔をしないよう、控えめな速さで動きます）。</p>
+    <div class="row bk-d"><span>写真のコピー先</span><input type="text" id="bkDest" data-k="dest" placeholder="例：E:\写真のバックアップ"><button class="bk-pick" data-k="dest">選ぶ…</button></div>
+    <div class="row bk-d"><span>動画のコピー先</span><input type="text" id="bkDestVideo" data-k="dest_video" placeholder="空なら写真と同じところ"><button class="bk-pick" data-k="dest_video">選ぶ…</button></div>
+    <div class="row bk-d"><span>その他のコピー先</span><input type="text" id="bkDestOther" data-k="dest_other" placeholder="空なら写真と同じところ"><button class="bk-pick" data-k="dest_other">選ぶ…</button></div>
+    <p class="muted small" id="bkDestNote"></p>
+    <h4 class="bk-h">バックアップするフォルダ</h4>
+    <div id="bkFolders" class="bk-list"></div>
+    <label class="chk"><input type="checkbox" id="bkOthers"> 写真・動画以外のファイルも入れる（「その他のコピー先」へ）</label>
+    <label class="chk" id="bkPrivRow" hidden><input type="checkbox" id="bkPriv"> 隠すフォルダも入れる（コピー先では隠れずに、ふつうに見えます）</label>
+    <h4 class="bk-h">ほかのフォルダ（書類など、写真・動画のフォルダでなくても）</h4>
+    <div id="bkExtra" class="bk-list"></div>
+    <div class="row"><button id="bkAddExtra">＋ ほかのフォルダを足す</button><input id="bkExtraPath" placeholder="または場所を入れる（C:\Users\…\Documents）" hidden style="flex:1;min-width:240px"><button id="bkExtraAdd" hidden>足す</button></div>
+    <p class="muted small">中のファイルは種類に関係なく全部「その他のコピー先」へコピーします。</p>
+    <label class="chk"><input type="checkbox" id="bkMirror"> 元で消したファイルは、コピー先からも消す（すぐは消さず、コピー先の「_消したもの」フォルダへ移す）</label>
+    <label class="chk"><input type="checkbox" id="bkAuto"> コピー先がつながっていれば、1 日 1 回 自動でバックアップする（Kasane を開いているあいだ）</label>
+    <div class="row"><button id="bkRun" class="primary">今すぐバックアップ</button><button id="bkCancel" hidden>やめる</button><span class="muted" id="bkText"></span></div>
+    <progress id="bkBar" max="1" value="0" hidden style="width:100%"></progress>
+    <p class="muted small" id="bkLast"></p>
   </section>
   <section data-sec="phone" hidden>
     <h3>スマホで見る</h3>
@@ -237,18 +257,6 @@
       <p class="muted" id="wpAccentNote" hidden></p>
     </div>
     <p class="muted">Kasane を開いているあいだだけ替わります。隠すフォルダ・非表示にしたものは使いません。背景にしている写真を隠したときは、すぐ別の写真に替えます。次の写真は前もって作っておくので、替わるときに重くなりにくくしてあります。</p>
-
-    <h3>バックアップ</h3>
-    <div class="row"><span>コピー先</span><input type="text" id="bkDest" placeholder="例：E:\写真のバックアップ" style="flex:1;min-width:240px"><button id="bkPick">選ぶ…</button></div>
-    <p class="muted small" id="bkDestNote"></p>
-    <div id="bkFoldersRow"><p class="muted small" style="margin:6px 0 2px">バックアップするフォルダ（外したフォルダはコピーしません。前にコピーした分はコピー先にそのまま残ります）</p><div id="bkFolders"></div></div>
-    <label class="chk"><input type="checkbox" id="bkMirror"> 元で消したファイルは、コピー先からも消す（すぐは消さず、コピー先の「_消したもの」フォルダへ移す）</label>
-    <label class="chk" id="bkPrivRow"><input type="checkbox" id="bkPriv"> 隠すフォルダも入れる（コピー先では隠れずに、ふつうに見えます）</label>
-    <label class="chk"><input type="checkbox" id="bkAuto"> コピー先がつながっていれば、1 日 1 回 自動でバックアップする（Kasane を開いているあいだ）</label>
-    <div class="row"><button id="bkRun" class="primary">今すぐバックアップ</button><button id="bkCancel" hidden>やめる</button><span class="muted" id="bkText"></span></div>
-    <progress id="bkBar" max="1" value="0" hidden style="width:100%"></progress>
-    <p class="muted small" id="bkLast"></p>
-    <p class="muted small">読み込んでいるフォルダの写真・動画を、フォルダの形のままコピーします。2 回目からは増えた・変わったものだけです。★・お気に入り・ラベル・アルバム・直した日付など Kasane のデータは、コピー先の「_Kasane のデータ」に入ります。コピーしているあいだも Kasane は使えます（ほかの作業の邪魔をしないよう、控えめな速さで動きます）。</p>
 
     <h3>スライドショー</h3>
     <div class="row"><span>写真を出す時間</span><select id="ssSec"><option value="3">3 秒</option><option value="4">4 秒</option><option value="6">6 秒</option><option value="10">10 秒</option><option value="20">20 秒</option><option value="60">1 分</option></select></div>

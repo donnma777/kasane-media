@@ -376,3 +376,12 @@ a.btn:hover { background: var(--line); }
 
 /* テレビに出しているとき */
 #vCast.on { background: var(--accent); color: #fff; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.bk-d span { width: 9em; flex: none; }
+.bk-d input { flex: 1; min-width: 0; }
+.bk-h { margin: 14px 0 4px; font-size: 13px; font-weight: 600; }
+.bk-list { display: flex; flex-direction: column; gap: 2px; }
+.bk-list .chk span, .bk-x span { word-break: break-all; }
+.bk-x { display: flex; align-items: center; gap: 8px; background: var(--bg3); border-radius: 6px; padding: 4px 10px; margin: 2px 0; }
+.bk-x span { flex: 1; }
+.bk-list b.err-text { font-weight: normal; margin-left: 6px; white-space: nowrap; }

@@ -1529,27 +1529,33 @@ function drawWall(w) {
 // ---------- バックアップ ----------
 const BK = { t: 0 };
 const fmtBytes = n => n < 1024 ** 2 ? `${Math.round(n / 1024)} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`;
+function bkRow(path, note, check, onX) {
+  const l = document.createElement(check ? 'label' : 'div'); l.className = check ? 'chk' : 'bk-x';
+  if (check) { const c = document.createElement('input'); c.type = 'checkbox'; c.checked = check.on; c.onchange = () => { BK.fk = ''; check.set(c.checked); }; l.append(c); }
+  const t = document.createElement('span'); t.textContent = path; l.append(t);
+  if (note) { const n = document.createElement('b'); n.className = 'err-text small'; n.textContent = note; l.append(n); }
+  if (onX) { const x = document.createElement('button'); x.className = 'ghost'; x.textContent = '外す'; x.onclick = onX; l.append(x); }
+  return l;
+}
 function drawBackup(b) {
-  if (document.activeElement !== $('#bkDest')) $('#bkDest').value = b.dest || '';
-  $('#bkMirror').checked = b.mirror; $('#bkPriv').checked = b.priv; $('#bkAuto').checked = b.auto;
-  $('#bkPrivRow').hidden = !b.priv_count && !b.priv;
-  $('#bkPick').hidden = !S.canPick;
-  const fs = b.folders || [], fk = JSON.stringify(fs);
-  $('#bkFoldersRow').hidden = !fs.length;
+  for (const [id, k] of [['#bkDest', 'dest'], ['#bkDestVideo', 'dest_video'], ['#bkDestOther', 'dest_other']])
+    if (document.activeElement !== $(id)) $(id).value = b[k] || '';
+  $('#bkMirror').checked = b.mirror; $('#bkPriv').checked = b.priv; $('#bkAuto').checked = b.auto; $('#bkOthers').checked = b.others;
+  $('#bkPrivRow').hidden = !b.priv_show;
+  $$('.bk-pick').forEach(x => x.hidden = !S.canPick);
+  $('#bkExtraPath').hidden = $('#bkExtraAdd').hidden = !!S.canPick;
+  const fs = b.folders || [], ex = b.extra || [], fk = JSON.stringify([fs, ex]);
   if (BK.fk !== fk) {
     BK.fk = fk;
-    $('#bkFolders').replaceChildren(...fs.map(f => {
-      const l = document.createElement('label'); l.className = 'chk';
-      const c = document.createElement('input'); c.type = 'checkbox'; c.checked = f.on;
-      c.onchange = () => { BK.fk = ''; setBackup({ folder: f.path, on: c.checked }); };
-      const t = document.createElement('span'); t.textContent = ' ' + f.path + (f.ok ? '' : '（いまは見つかりません）');
-      l.append(c, t); return l;
-    }));
+    $('#bkFolders').replaceChildren(...(fs.length ? fs.map(f => bkRow(f.path, f.ok ? '' : 'いまは見つかりません', { on: f.on, set: on => setBackup({ folder: f.path, on }) })) : [Object.assign(document.createElement('p'), { className: 'muted small', textContent: '読み込むフォルダがまだありません。' })]));
+    $('#bkExtra').replaceChildren(...ex.map(f => bkRow(f.path, f.ok ? '' : 'いまは見つかりません', null, async () => { if (await ask(`「${f.path}」をバックアップから外しますか？（コピー先にコピーした分は残ります）`, '外す')) setBackup({ extra_remove: f.path }); })));
   }
-  $('#bkDestNote').textContent = !b.dest ? '外付けの HDD・USB メモリ・NAS などのフォルダを選んでください。' : b.dest_ok ? '' : 'いまはコピー先が見つかりません（外付けのドライブならつないでください）。';
+  const miss = (b.dest_missing || []).map(k => ({ photo: '写真', video: '動画', other: 'その他' }[k]));
+  $('#bkDestNote').textContent = !b.dest ? '写真のコピー先を選んでください（外付けの HDD・USB メモリ・NAS など）。動画・その他は空なら写真と同じところに入ります。'
+    : miss.length ? `いまは${miss.join('・')}のコピー先が見つかりません（外付けのドライブならつないでください）。` : '';
   const st = b.state, run = st.running;
   $('#bkRun').hidden = run; $('#bkCancel').hidden = !run; $('#bkRun').disabled = !b.dest_ok || !b.roots;
-  $('#bkRun').title = !b.roots && fs.length ? 'バックアップするフォルダを 1 つ以上選んでください' : '';
+  $('#bkRun').title = !b.roots ? 'バックアップするフォルダを 1 つ以上選んでください' : '';
   $('#bkBar').hidden = !run;
   if (run) {
     if (st.phase === 'copy' && st.bytes_total) { $('#bkBar').max = st.bytes_total; $('#bkBar').value = st.bytes_done; }
@@ -1566,8 +1572,11 @@ function drawBackup(b) {
   if (run || $('#bkDest').offsetParent) BK.t = setTimeout(() => { if ($('#bkDest').offsetParent) api('/api/backup').then(drawBackup).catch(() => { }); }, run ? 800 : 8000);
 }
 async function setBackup(body) { try { drawBackup(await api('/api/backup', body)); return true; } catch (e) { toast(e.message, true); api('/api/backup').then(drawBackup).catch(() => { }); return false; } }
-$('#bkDest').onchange = e => setBackup({ dest: e.target.value });
-$('#bkPick').onclick = () => setBackup({ action: 'pick' });
+for (const id of ['#bkDest', '#bkDestVideo', '#bkDestOther']) $(id).onchange = e => setBackup({ [e.target.dataset.k]: e.target.value });
+$$('.bk-pick').forEach(x => x.onclick = () => setBackup({ action: 'pick', key: x.dataset.k }));
+$('#bkOthers').onchange = e => setBackup({ others: e.target.checked });
+$('#bkAddExtra').onclick = () => S.canPick ? setBackup({ action: 'pick', key: 'extra' }) : $('#bkExtraPath').focus();
+$('#bkExtraAdd').onclick = async () => { const v = $('#bkExtraPath').value.trim(); if (v && await setBackup({ extra_add: v })) $('#bkExtraPath').value = ''; };
 $('#bkMirror').onchange = e => setBackup({ mirror: e.target.checked });
 $('#bkPriv').onchange = e => setBackup({ priv: e.target.checked });
 $('#bkAuto').onchange = e => setBackup({ auto: e.target.checked });

@@ -289,34 +289,90 @@ def backup_conf():
     return {**backup.DEFAULT, **(lib.get_setting('backup') or {})}
 
 
+def _nc(p):
+    return os.path.normcase(os.path.abspath(p))
+
+
+def backup_dests(c):
+    """写真・動画・その他のコピー先（空なら写真と同じところ）"""
+    ph = c['dest']
+    return {'photo': ph, 'video': c.get('dest_video') or ph, 'other': c.get('dest_other') or ph}
+
+
+def backup_dest_ok(c):
+    return bool(c['dest']) and all(os.path.isdir(d) for d in set(backup_dests(c).values()))
+
+
+def backup_jobs(c):
+    """(元のフォルダ, コピー先での名前, ほかのフォルダか)。名前は読み込むフォルダ→ほかのフォルダの順で決める（外しても名前がずれない）"""
+    libs, extra = lib.folders(), list(c.get('extra') or [])
+    roots = libs + extra
+    return [(r, n, i >= len(libs)) for i, (r, n) in enumerate(zip(roots, backup.root_names(roots)))]
+
+
 def backup_status():
     c = backup_conf()
     st = {k: v for k, v in backup.STATE.items() if k != 'cancel'}
     st['errors'] = st['errors'][-20:]
-    roots = lib.folders()
     skip = backup_skip(c)
-    folders = [{'path': r, 'on': os.path.normcase(os.path.abspath(r)) not in skip, 'ok': os.path.isdir(r)} for r in roots]
-    return {**c, 'state': st, 'dest_ok': bool(c['dest']) and os.path.isdir(c['dest']), 'priv_count': len(priv_conf()['folders']),
-            'roots': sum(1 for f in folders if f['on']), 'folders': folders}
+    shown, _ = shown_roots()   # 隠しているあいだは、隠すフォルダ（とその中）を一覧に出さない
+    folders = [{'path': r, 'on': _nc(r) not in skip, 'ok': os.path.isdir(r)} for r in shown]
+    extra = [{'path': r, 'ok': os.path.isdir(r)} for r in (c.get('extra') or [])]
+    on = sum(1 for r in lib.folders() if _nc(r) not in skip) + len(extra)
+    priv_ok = PRIV['shown'] and bool(priv_conf()['folders'])   # 「隠すフォルダも入れる」は見せているときだけ
+    miss = [k for k, d in (('photo', c['dest']), ('video', c.get('dest_video')), ('other', c.get('dest_other'))) if d and not os.path.isdir(d)]
+    out = {k: v for k, v in c.items() if k not in ('skip', 'extra', 'priv')}
+    return {**out, 'priv': c['priv'] if priv_ok else False, 'priv_show': priv_ok, 'state': st,
+            'dest_ok': backup_dest_ok(c), 'dest_missing': miss, 'roots': on, 'folders': folders, 'extra': extra}
 
 
 def backup_skip(c):
     """バックアップに入れない、読み込むフォルダ（normcase した絶対パス）"""
-    return {os.path.normcase(os.path.abspath(p)) for p in (c.get('skip') or [])}
+    return {_nc(p) for p in (c.get('skip') or [])}
 
 
 def backup_start(auto=False):
     c = backup_conf()
     ex = [] if c['priv'] else list(priv_conf()['folders'])
-    roots = lib.folders()
-    if not roots:
+    jobs = backup_jobs(c)
+    if not jobs:
         raise ValueError('読み込むフォルダがまだありません')
     skip = backup_skip(c)
-    if all(os.path.normcase(os.path.abspath(r)) in skip for r in roots):
+    if all(not x and _nc(r) in skip for r, _, x in jobs):
         raise ValueError('バックアップするフォルダを 1 つ以上選んでください')
     # 外したフォルダは、コピー先での名前がずれないよう、全部のフォルダを渡したうえで「入れない」にする
-    ex += [r for r in roots if os.path.normcase(os.path.abspath(r)) in skip]
-    return backup.start(lib, roots, c['dest'], ex, c['mirror'], DATA, auto=auto)
+    ex += [r for r, _, x in jobs if not x and _nc(r) in skip]
+    return backup.start(lib, jobs, backup_dests(c), ex, c['mirror'], DATA, others=c['others'], auto=auto)
+
+
+def backup_set_dest(c, key, val):
+    """コピー先を入れる（空は「写真と同じところ」。写真は空にできる＝まだ決めていない）"""
+    d = os.path.abspath(str(val).strip().strip('"')) if str(val or '').strip() else ''
+    if d:
+        roots = lib.folders() + list(c.get('extra') or [])
+        backup.check_dest(d, roots, DATA)
+        nc = {**c, key: d}
+        backup.check_dests([nc['dest'], nc.get('dest_video'), nc.get('dest_other')])
+    c[key] = d
+
+
+def backup_add_extra(c, val):
+    """ほかのフォルダ（書類など）を足す：読み込むフォルダ・コピー先・Kasane のデータと重ならないこと"""
+    d = os.path.abspath(str(val).strip().strip('"')) if str(val or '').strip() else ''
+    if not d or not os.path.isdir(d):
+        raise ValueError('フォルダが見つかりません')
+    n = backup._norm(d)
+    for r in lib.folders():
+        if n.startswith(backup._norm(r)) or backup._norm(r).startswith(n):
+            raise ValueError('読み込むフォルダ（やその中・それを含むフォルダ）は、上の一覧で選んでください')
+    for r in c.get('extra') or []:
+        if n.startswith(backup._norm(r)) or backup._norm(r).startswith(n):
+            raise ValueError('もう入っているフォルダ（やその中・それを含むフォルダ）です')
+    for x in [DATA] + [v for v in (c['dest'], c.get('dest_video'), c.get('dest_other')) if v]:
+        xn = backup._norm(x)
+        if n.startswith(xn) or xn.startswith(n):
+            raise ValueError('コピー先や Kasane のフォルダと重なるフォルダは入れられません')
+    c['extra'] = list(c.get('extra') or []) + [d]
 
 
 def backup_auto_loop():
@@ -326,7 +382,7 @@ def backup_auto_loop():
         try:
             c = backup_conf()
             last = (c['last'] or {}).get('at') or 0
-            if c['auto'] and c['dest'] and os.path.isdir(c['dest']) and time.time() - last > 20 * 3600 \
+            if c['auto'] and backup_dest_ok(c) and time.time() - last > 20 * 3600 \
                     and not backup.STATE['running'] and not importer.STATE['running'] and lib.folders():
                 print('自動のバックアップを始めます', flush=True)
                 backup_start(auto=True)
@@ -1172,7 +1228,8 @@ class Handler(BaseHTTPRequestHandler):
             WALL.desk_hello(str(b.get('mon') or ''), b)
             return self._json({'ok': True})
         if path == '/api/backup':
-            # 設定（dest・mirror・priv・auto）、action：pick（フォルダを選ぶ）・start・cancel
+            # 設定（dest・dest_video・dest_other・mirror・priv・auto・others・folder/on・extra_add・extra_remove）
+            # action：pick（フォルダを選ぶ。key で dest・dest_video・dest_other・extra）・start・cancel
             a = b.get('action')
             if a == 'cancel':
                 backup.STATE['cancel'] = True
@@ -1181,26 +1238,35 @@ class Handler(BaseHTTPRequestHandler):
             if a == 'pick':
                 if not hooks['pick_folder']:
                     raise ApiError(400, 'ブラウザで開いているときは、フォルダの場所を入れてください')
+                key = b.get('key') or 'dest'
+                if key not in ('dest', 'dest_video', 'dest_other', 'extra'):
+                    raise ApiError(400, 'key')
                 p = hooks['pick_folder']()
                 if not p:
                     return self._json(backup_status())
-                b = {**b, 'dest': p}
-            if 'dest' in b:
-                d = os.path.abspath(str(b['dest']).strip().strip('"')) if str(b['dest']).strip() else ''
-                if d:
-                    try:
-                        backup.check_dest(d, lib.folders(), DATA)
-                    except ValueError as e:
-                        raise ApiError(400, str(e))
-                c['dest'] = d
-            for k in ('mirror', 'priv', 'auto'):
+                b = {**b, ('extra_add' if key == 'extra' else key): p}
+            try:
+                for k in ('dest', 'dest_video', 'dest_other'):
+                    if k in b:
+                        backup_set_dest(c, k, b[k])
+                if 'extra_add' in b:
+                    backup_add_extra(c, b['extra_add'])
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            if 'extra_remove' in b:
+                c['extra'] = [p for p in (c.get('extra') or []) if _nc(p) != _nc(str(b['extra_remove']))]
+            for k in ('mirror', 'auto', 'others'):
                 if k in b:
                     c[k] = bool(b[k])
-            if 'folder' in b:   # {folder, on}：読み込むフォルダをバックアップに入れる・外す
-                f = os.path.normcase(os.path.abspath(str(b['folder'])))
-                if f not in {os.path.normcase(os.path.abspath(r)) for r in lib.folders()}:
+            if 'priv' in b:
+                if not PRIV['shown']:
+                    raise ApiError(403, '隠すフォルダを見せているときに変えてください')
+                c['priv'] = bool(b['priv'])
+            if 'folder' in b:   # {folder, on}：読み込むフォルダをバックアップに入れる・外す（隠しているフォルダは変えられない）
+                f = _nc(str(b['folder']))
+                if f not in {_nc(r) for r in shown_roots()[0]}:
                     raise ApiError(400, '読み込んでいるフォルダではありません')
-                sk = [p for p in (c.get('skip') or []) if os.path.normcase(os.path.abspath(p)) != f]
+                sk = [p for p in (c.get('skip') or []) if _nc(p) != f]
                 if not b.get('on'):
                     sk.append(str(b['folder']))
                 c['skip'] = sk

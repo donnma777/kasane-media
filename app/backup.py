@@ -1,7 +1,9 @@
 """バックアップ：読み込んでいるフォルダの写真・動画を、別のフォルダ（外付け HDD・USB メモリ・NAS など）へフォルダの形のままコピーする。
-2 回目からは増えた・変わったものだけ。★・アルバムなど Kasane のデータも「_Kasane のデータ」に入れる。
+2 回目からは増えた・変わったものだけ。★・アルバムなど Kasane のデータも「_Kasane のデータ」（写真のコピー先）に入れる。
 
+- コピー先は写真・動画・その他（写真・動画以外のファイルと、足したほかのフォルダ）で分けられる。空なら写真と同じところ。
 - 元で消したファイルを先からも消す（mirror）ときは、すぐは消さず「_消したもの\\日付」へ移す。
+  先にあって、元の同じ場所にもうないものだけを片付ける（入れ方を変えただけでは消さない）。
 - 隠すフォルダは、選んだときだけ入れる（コピー先では隠れずに見えるため）。
 - 裏のスレッドで、優先度を下げて動かす。途中でやめられる（書きかけは .part のまま残さない）。"""
 import ctypes
@@ -12,11 +14,16 @@ import sqlite3
 import threading
 import time
 
+import media
+
 DATA_DIR = '_Kasane のデータ'
 TRASH_DIR = '_消したもの'
 SKIP_NAMES = {'thumbs.db', 'desktop.ini', '.ds_store'}
 CHUNK = 4 * 1024 * 1024
-DEFAULT = {'dest': '', 'mirror': False, 'priv': False, 'auto': False, 'last': None, 'skip': []}
+DEFAULT = {'dest': '', 'dest_video': '', 'dest_other': '', 'mirror': False, 'priv': False, 'auto': False, 'last': None,
+           'skip': [], 'extra': [], 'others': True}
+PHOTO_EXTS = media.PHOTO_EXTS | {'.dng', '.cr2', '.cr3', '.nef', '.arw', '.orf', '.rw2', '.raf', '.srw', '.pef', '.aae', '.xmp'}
+VIDEO_EXTS = media.VIDEO_EXTS | {'.lrv', '.thm'}
 STATE = {'running': False, 'phase': '', 'done': 0, 'total': 0, 'bytes_done': 0, 'bytes_total': 0, 'current': '',
          'errors': [], 'error': '', 'cancel': False, 'result': None, 'auto': False}
 _lock = threading.Lock()
@@ -55,20 +62,36 @@ def check_dest(dest, roots, data_dir):
             raise ValueError('コピー先は、読み込むフォルダや Kasane のフォルダの外にしてください（中や、それを含むフォルダは使えません）')
 
 
-def plan(roots, dest, exclude_dirs, mirror):
-    """コピーするもの・先から片付けるもの"""
+def check_dests(dests):
+    """写真・動画・その他のコピー先は、同じか、重ならない場所に（中に入れ子だと片付けで取り違えるため）"""
+    ds = sorted({_norm(d) for d in dests if d})
+    for a in ds:
+        for b in ds:
+            if a != b and b.startswith(a):
+                raise ValueError('コピー先どうしを、片方の中にしないでください（同じフォルダか、別々のフォルダに）')
+
+
+def category(path, extra):
+    """photo・video・other（足したほかのフォルダは、中身に関係なく other）"""
+    if extra:
+        return 'other'
+    e = os.path.splitext(path)[1].lower()
+    return 'photo' if e in PHOTO_EXTS else 'video' if e in VIDEO_EXTS else 'other'
+
+
+def plan(jobs, dests, exclude_dirs, mirror, others=True):
+    """コピーするもの・先から片付けるもの。jobs は (元のフォルダ, コピー先での名前, ほかのフォルダか)、
+    dests は {'photo','video','other'} → コピー先（空は埋めてから渡す）"""
     ex = [_norm(p) for p in exclude_dirs]
     copy, remove = [], []
     scanned = 0
-    for root, name in zip(roots, root_names(roots)):
+    for root, name, extra in jobs:
         root = os.path.abspath(root)
         if not os.path.isdir(root):
             STATE['errors'].append(f'{root}: 見つかりません（つないでいないドライブ？）。このフォルダは飛ばしました')
             continue
         if any(_norm(root).startswith(e) for e in ex):
             continue
-        base = os.path.join(dest, name)
-        keep = set()
         for d, dirs, files in os.walk(root):
             if STATE['cancel']:
                 raise Cancelled()
@@ -77,8 +100,10 @@ def plan(roots, dest, exclude_dirs, mirror):
                 if f.endswith('.part') or f.lower() in SKIP_NAMES:
                     continue
                 src = os.path.join(d, f)
-                dst = os.path.join(base, os.path.relpath(src, root))
-                keep.add(os.path.normcase(dst))
+                cat = category(f, extra)
+                if cat == 'other' and not extra and not others:
+                    continue
+                dst = os.path.join(dests[cat], name, os.path.relpath(src, root))
                 scanned += 1
                 if scanned % 500 == 0:
                     STATE['done'] = scanned
@@ -96,12 +121,20 @@ def plan(roots, dest, exclude_dirs, mirror):
                 except OSError:
                     pass
                 copy.append({'src': src, 'dst': dst, 'size': st.st_size, 'reason': reason})
-        if mirror and os.path.isdir(base):
+        if not mirror:
+            continue
+        for dest in sorted(set(dests.values())):
+            base = os.path.join(dest, name)
+            if not os.path.isdir(base):
+                continue
             for d, _, files in os.walk(base):
+                if STATE['cancel']:
+                    raise Cancelled()
                 for f in files:
                     p = os.path.join(d, f)
-                    if os.path.normcase(p) not in keep and not f.endswith('.part'):
-                        remove.append((p, os.path.join(name, os.path.relpath(p, base))))
+                    rel = os.path.relpath(p, base)
+                    if not f.endswith('.part') and not os.path.exists(os.path.join(root, rel)):
+                        remove.append((p, dest, os.path.join(name, rel)))
     return {'copy': copy, 'remove': remove, 'bytes': sum(c['size'] for c in copy),
             'new': sum(1 for c in copy if c['reason'] == 'new'), 'changed': sum(1 for c in copy if c['reason'] == 'changed')}
 
@@ -146,27 +179,39 @@ def _fmt(n):
     return f'{n:.1f} TB'
 
 
-def start(lib, roots, dest, exclude_dirs, mirror, data_dir, auto=False, on_done=None):
+def start(lib, jobs, dests, exclude_dirs, mirror, data_dir, others=True, auto=False, on_done=None):
     """裏で始める。もう動いていれば False"""
     with _lock:
         if STATE['running']:
             return False
-        check_dest(dest, roots, data_dir)
+        roots = [j[0] for j in jobs]
+        for d in set(dests.values()):
+            check_dest(d, roots, data_dir)
+        check_dests(dests.values())
         STATE.update(running=True, phase='plan', done=0, total=0, bytes_done=0, bytes_total=0, current='',
                      errors=[], error='', cancel=False, result=None, auto=auto)
-    threading.Thread(target=_run, args=(lib, list(roots), dest, list(exclude_dirs), mirror, on_done),
+    threading.Thread(target=_run, args=(lib, list(jobs), dict(dests), list(exclude_dirs), mirror, others, on_done),
                      daemon=True, name='backup').start()
     return True
 
 
-def _run(lib, roots, dest, exclude_dirs, mirror, on_done):
+def _run(lib, jobs, dests, exclude_dirs, mirror, others, on_done):
     _low_priority()
     removed = 0
+    dest = dests['photo']
     try:
-        p = plan(roots, dest, exclude_dirs, mirror)
-        free = shutil.disk_usage(dest).free
-        if p['bytes'] > free - 64 * 1024 * 1024:
-            raise ValueError(f'コピー先の空きが足りません（コピーするのは {_fmt(p["bytes"])}、空きは {_fmt(free)}）')
+        p = plan(jobs, dests, exclude_dirs, mirror, others)
+        # 空き：同じドライブのコピー先はまとめて見る
+        need, where = {}, {}
+        for c in p['copy']:
+            d = next(v for v in set(dests.values()) if os.path.normcase(c['dst']).startswith(_norm(v)))
+            dev = os.stat(d).st_dev
+            need[dev] = need.get(dev, 0) + c['size']
+            where[dev] = d
+        for dev, n in need.items():
+            free = shutil.disk_usage(where[dev]).free
+            if n > free - 64 * 1024 * 1024:
+                raise ValueError(f'コピー先（{where[dev]}）の空きが足りません（コピーするのは {_fmt(n)}、空きは {_fmt(free)}）')
         STATE.update(phase='copy', done=0, total=len(p['copy']), bytes_total=p['bytes'])
         for c in p['copy']:
             STATE['current'] = c['src']
@@ -180,10 +225,10 @@ def _run(lib, roots, dest, exclude_dirs, mirror, on_done):
         if p['remove']:   # 元で消したもの：すぐは消さず「_消したもの\日付」へ
             STATE.update(phase='remove', done=0, total=len(p['remove']))
             day = time.strftime('%Y-%m-%d')
-            for path, rel in p['remove']:
+            for path, base, rel in p['remove']:
                 if STATE['cancel']:
                     raise Cancelled()
-                to = os.path.join(dest, TRASH_DIR, day, rel)
+                to = os.path.join(base, TRASH_DIR, day, rel)
                 try:
                     os.makedirs(os.path.dirname(to), exist_ok=True)
                     if os.path.exists(to):
@@ -207,13 +252,17 @@ def _run(lib, roots, dest, exclude_dirs, mirror, on_done):
             out.close()
         os.replace(tmp, os.path.join(dd, 'library.db'))
         ex = [_norm(e) for e in exclude_dirs]
-        done = [(n, r) for n, r in zip(root_names(roots), roots) if not any(_norm(r).startswith(e) for e in ex)]
+        done = [(n, r, x) for r, n, x in jobs if not any(_norm(r).startswith(e) for e in ex)]
         with open(os.path.join(dd, 'もとの場所.txt'), 'w', encoding='utf-8') as f:
             f.write('このバックアップの中のフォルダと、もとの場所（戻すときは、もとの場所へコピーしてから Kasane で読み込みます）\n\n')
-            for name, r in done:
-                f.write(f'{name}\t{r}\n')
+            for name, r, x in done:
+                f.write(f'{name}\t{r}{"（ほかのフォルダ）" if x else ""}\n')
+            f.write('\nコピー先\n')
+            for k, lbl in (('photo', '写真'), ('video', '動画'), ('other', 'その他')):
+                f.write(f'{lbl}\t{dests[k]}\n')
         with open(os.path.join(dd, 'backup.json'), 'w', encoding='utf-8') as f:
-            json.dump({'at': time.time(), 'roots': dict(done)}, f, ensure_ascii=False, indent=1)
+            json.dump({'at': time.time(), 'roots': {n: r for n, r, _ in done}, 'extra': [n for n, _, x in done if x], 'dests': dests},
+                      f, ensure_ascii=False, indent=1)
         res = {'at': time.time(), 'dest': dest, 'copied': len(p['copy']) - len(STATE['errors']), 'new': p['new'],
                'changed': p['changed'], 'removed': removed, 'bytes': p['bytes'], 'errors': len(STATE['errors']), 'auto': STATE['auto']}
         STATE['result'] = res
