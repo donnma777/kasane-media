@@ -1538,9 +1538,15 @@ function bkRow(path, note, check, onX) {
   return l;
 }
 function drawBackup(b) {
+  BK.last = b;
   for (const [id, k] of [['#bkDest', 'dest'], ['#bkDestVideo', 'dest_video'], ['#bkDestOther', 'dest_other']])
     if (document.activeElement !== $(id)) $(id).value = b[k] || '';
-  $('#bkMirror').checked = b.mirror; $('#bkPriv').checked = b.priv; $('#bkAuto').checked = b.auto; $('#bkOthers').checked = b.others;
+  $('#bkPriv').checked = b.priv; $('#bkOthers').checked = b.others;
+  $('#bkRemoved').value = b.removed; $('#bkWhen').value = b.when;
+  if (document.activeElement !== $('#bkAt')) $('#bkAt').value = b.at;
+  $('#bkAt').hidden = b.when !== 'time';
+  $('#bkRemovedNote').textContent = { keep: '元で消しても、コピー先には残ります（あとから元に戻せます）。', trash: 'コピー先の「_消したもの\\日付」フォルダへ移します。いらなくなったら、そのフォルダを消してください。', delete: 'コピー先からも消します（元に戻せません）。自動のときに一度にたくさん消すことになったら、念のため消さずに止めます。' }[b.removed] || '';
+  $('#bkWhenNote').textContent = { off: '', daily: 'コピー先がつながっていれば、前のバックアップから 20 時間たったころに始めます。', time: `毎日 ${b.at} ごろに始めます。その時刻に Kasane を開いていなかったり、コピー先がつながっていなかったりしたら、あとで開いた・つないだときに始めます。`, change: '写真・動画を入れたり消したり、★・アルバムなどを変えたりしたら、少し待ってから始めます（増えた・変わったものだけをコピーします）。' }[b.when] + (b.when !== 'off' ? '（Kasane を開いているあいだ。トレイにしまっていても動きます）' : '');
   $('#bkPrivRow').hidden = !b.priv_show;
   $$('.bk-pick').forEach(x => x.hidden = !S.canPick);
   $('#bkExtraPath').hidden = $('#bkExtraAdd').hidden = !!S.canPick;
@@ -1566,7 +1572,7 @@ function drawBackup(b) {
     remove: `元で消したものを片付けています ${st.done} / ${st.total} 件`, data: 'Kasane のデータを保存しています…' }[st.phase] || '準備しています…') + (st.auto ? '（自動）' : '')
     : st.error || '';
   const L = b.last;
-  $('#bkLast').textContent = L ? `前回：${new Date(L.at * 1000).toLocaleString()}${L.auto ? '（自動）' : ''}　${L.copied ? `${L.copied.toLocaleString()} 件コピー（${fmtBytes(L.bytes)}）` : '変わったものはありませんでした'}${L.removed ? `・${L.removed} 件を「_消したもの」へ` : ''}${L.errors ? `・${L.errors} 件コピーできませんでした` : ''}` : 'まだバックアップしていません。';
+  $('#bkLast').textContent = L ? `前回：${new Date(L.at * 1000).toLocaleString()}${L.auto ? '（自動）' : ''}　${L.copied ? `${L.copied.toLocaleString()} 件コピー（${fmtBytes(L.bytes)}）` : '変わったものはありませんでした'}${L.removed ? (L.removed_mode === 'delete' ? `・${L.removed} 件をコピー先から消しました` : `・${L.removed} 件を「_消したもの」へ`) : ''}${L.errors ? `・${L.errors} 件コピーできませんでした` : ''}` : 'まだバックアップしていません。';
   if (run && st.errors.length) $('#bkLast').textContent += `　（コピーできないもの ${st.errors.length} 件：${st.errors[st.errors.length - 1]}）`;
   clearTimeout(BK.t);
   if (run || $('#bkDest').offsetParent) BK.t = setTimeout(() => { if ($('#bkDest').offsetParent) api('/api/backup').then(drawBackup).catch(() => { }); }, run ? 800 : 8000);
@@ -1577,9 +1583,13 @@ $$('.bk-pick').forEach(x => x.onclick = () => setBackup({ action: 'pick', key: x
 $('#bkOthers').onchange = e => setBackup({ others: e.target.checked });
 $('#bkAddExtra').onclick = () => S.canPick ? setBackup({ action: 'pick', key: 'extra' }) : $('#bkExtraPath').focus();
 $('#bkExtraAdd').onclick = async () => { const v = $('#bkExtraPath').value.trim(); if (v && await setBackup({ extra_add: v })) $('#bkExtraPath').value = ''; };
-$('#bkMirror').onchange = e => setBackup({ mirror: e.target.checked });
+$('#bkRemoved').onchange = async e => {
+  if (e.target.value === 'delete' && !(await ask('元で消したファイルを、コピー先からも消します。消したものは元に戻せません。よろしいですか？', '消すようにする'))) { e.target.value = BK.last?.removed || 'keep'; return; }
+  setBackup({ removed: e.target.value });
+};
+$('#bkWhen').onchange = e => setBackup({ when: e.target.value });
+$('#bkAt').onchange = e => { if (e.target.value) setBackup({ at: e.target.value }); };
 $('#bkPriv').onchange = e => setBackup({ priv: e.target.checked });
-$('#bkAuto').onchange = e => setBackup({ auto: e.target.checked });
 $('#bkRun').onclick = async () => { if (await setBackup({ action: 'start' })) toast('バックアップを始めました'); };
 $('#bkCancel').onclick = () => setBackup({ action: 'cancel' });
 

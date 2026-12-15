@@ -2,8 +2,10 @@
 2 回目からは増えた・変わったものだけ。★・アルバムなど Kasane のデータも「_Kasane のデータ」（写真のコピー先）に入れる。
 
 - コピー先は写真・動画・その他（写真・動画以外のファイルと、足したほかのフォルダ）で分けられる。空なら写真と同じところ。
-- 元で消したファイルを先からも消す（mirror）ときは、すぐは消さず「_消したもの\\日付」へ移す。
+- 元で消したファイル（removed）：keep＝先に残す・trash＝「_消したもの\\日付」へ移す・delete＝先からも消す。
   先にあって、元の同じ場所にもうないものだけを片付ける（入れ方を変えただけでは消さない）。
+  自動のときは、一度にたくさん（20 件より多く、かつ先の 3 割より多く）片付けることになったら、そのフォルダは片付けない
+  （ドライブがつながっていない・中が空に見えるなどで、まとめて消してしまわないように）。
 - 隠すフォルダは、選んだときだけ入れる（コピー先では隠れずに見えるため）。
 - 裏のスレッドで、優先度を下げて動かす。途中でやめられる（書きかけは .part のまま残さない）。"""
 import ctypes
@@ -20,7 +22,7 @@ DATA_DIR = '_Kasane のデータ'
 TRASH_DIR = '_消したもの'
 SKIP_NAMES = {'thumbs.db', 'desktop.ini', '.ds_store'}
 CHUNK = 4 * 1024 * 1024
-DEFAULT = {'dest': '', 'dest_video': '', 'dest_other': '', 'mirror': False, 'priv': False, 'auto': False, 'last': None,
+DEFAULT = {'dest': '', 'dest_video': '', 'dest_other': '', 'removed': 'keep', 'priv': False, 'when': 'off', 'at': '03:00', 'last': None,
            'skip': [], 'extra': [], 'others': True}
 PHOTO_EXTS = media.PHOTO_EXTS | {'.dng', '.cr2', '.cr3', '.nef', '.arw', '.orf', '.rw2', '.raf', '.srw', '.pef', '.aae', '.xmp'}
 VIDEO_EXTS = media.VIDEO_EXTS | {'.lrv', '.thm'}
@@ -79,7 +81,17 @@ def category(path, extra):
     return 'photo' if e in PHOTO_EXTS else 'video' if e in VIDEO_EXTS else 'other'
 
 
-def plan(jobs, dests, exclude_dirs, mirror, others=True):
+GUARD_MIN, GUARD_RATE = 20, 0.3
+
+
+def mode_of(removed):
+    """keep・trash・delete（前の mirror の True／False も受ける）"""
+    if removed is True:
+        return 'trash'
+    return removed if removed in ('keep', 'trash', 'delete') else 'keep'
+
+
+def plan(jobs, dests, exclude_dirs, removed='keep', others=True, guard=False):
     """コピーするもの・先から片付けるもの。jobs は (元のフォルダ, コピー先での名前, ほかのフォルダか)、
     dests は {'photo','video','other'} → コピー先（空は埋めてから渡す）"""
     ex = [_norm(p) for p in exclude_dirs]
@@ -121,8 +133,9 @@ def plan(jobs, dests, exclude_dirs, mirror, others=True):
                 except OSError:
                     pass
                 copy.append({'src': src, 'dst': dst, 'size': st.st_size, 'reason': reason})
-        if not mirror:
+        if mode_of(removed) == 'keep':
             continue
+        rm, total = [], 0
         for dest in sorted(set(dests.values())):
             base = os.path.join(dest, name)
             if not os.path.isdir(base):
@@ -133,8 +146,13 @@ def plan(jobs, dests, exclude_dirs, mirror, others=True):
                 for f in files:
                     p = os.path.join(d, f)
                     rel = os.path.relpath(p, base)
+                    total += 1
                     if not f.endswith('.part') and not os.path.exists(os.path.join(root, rel)):
-                        remove.append((p, dest, os.path.join(name, rel)))
+                        rm.append((p, dest, os.path.join(name, rel)))
+        if guard and len(rm) > GUARD_MIN and len(rm) > total * GUARD_RATE:
+            STATE['errors'].append(f'{name}: 消すものが {len(rm)} 件と多いので、自動のときは片付けませんでした（「今すぐバックアップ」なら片付けます）')
+            continue
+        remove += rm
     return {'copy': copy, 'remove': remove, 'bytes': sum(c['size'] for c in copy),
             'new': sum(1 for c in copy if c['reason'] == 'new'), 'changed': sum(1 for c in copy if c['reason'] == 'changed')}
 
@@ -179,7 +197,7 @@ def _fmt(n):
     return f'{n:.1f} TB'
 
 
-def start(lib, jobs, dests, exclude_dirs, mirror, data_dir, others=True, auto=False, on_done=None):
+def start(lib, jobs, dests, exclude_dirs, removed, data_dir, others=True, auto=False, on_done=None):
     """裏で始める。もう動いていれば False"""
     with _lock:
         if STATE['running']:
@@ -190,17 +208,28 @@ def start(lib, jobs, dests, exclude_dirs, mirror, data_dir, others=True, auto=Fa
         check_dests(dests.values())
         STATE.update(running=True, phase='plan', done=0, total=0, bytes_done=0, bytes_total=0, current='',
                      errors=[], error='', cancel=False, result=None, auto=auto)
-    threading.Thread(target=_run, args=(lib, list(jobs), dict(dests), list(exclude_dirs), mirror, others, on_done),
+    threading.Thread(target=_run, args=(lib, list(jobs), dict(dests), list(exclude_dirs), mode_of(removed), others, on_done),
                      daemon=True, name='backup').start()
     return True
 
 
-def _run(lib, jobs, dests, exclude_dirs, mirror, others, on_done):
+def _prune(base, start):
+    """消したあとで空になったフォルダを、base の手前まで消す"""
+    d, b = os.path.dirname(start), _norm(base)
+    while _norm(d) != b and _norm(d).startswith(b):
+        try:
+            os.rmdir(d)
+        except OSError:
+            break
+        d = os.path.dirname(d)
+
+
+def _run(lib, jobs, dests, exclude_dirs, removed_mode, others, on_done):
     _low_priority()
     removed = 0
     dest = dests['photo']
     try:
-        p = plan(jobs, dests, exclude_dirs, mirror, others)
+        p = plan(jobs, dests, exclude_dirs, removed_mode, others, guard=STATE['auto'])
         # 空き：同じドライブのコピー先はまとめて見る
         need, where = {}, {}
         for c in p['copy']:
@@ -213,6 +242,7 @@ def _run(lib, jobs, dests, exclude_dirs, mirror, others, on_done):
             if n > free - 64 * 1024 * 1024:
                 raise ValueError(f'コピー先（{where[dev]}）の空きが足りません（コピーするのは {_fmt(n)}、空きは {_fmt(free)}）')
         STATE.update(phase='copy', done=0, total=len(p['copy']), bytes_total=p['bytes'])
+        e0 = len(STATE['errors'])
         for c in p['copy']:
             STATE['current'] = c['src']
             try:
@@ -222,12 +252,23 @@ def _run(lib, jobs, dests, exclude_dirs, mirror, others, on_done):
             except OSError as e:
                 STATE['errors'].append(f'{os.path.basename(c["src"])}: {e}')
             STATE['done'] += 1
-        if p['remove']:   # 元で消したもの：すぐは消さず「_消したもの\日付」へ
+        copy_err = len(STATE['errors']) - e0
+        if p['remove']:   # 元で消したもの：「_消したもの\日付」へ移す（trash）か、消す（delete）
             STATE.update(phase='remove', done=0, total=len(p['remove']))
             day = time.strftime('%Y-%m-%d')
             for path, base, rel in p['remove']:
                 if STATE['cancel']:
                     raise Cancelled()
+                top = os.path.join(base, rel.split(os.sep)[0])
+                if removed_mode == 'delete':
+                    try:
+                        os.remove(path)
+                        removed += 1
+                        _prune(top, path)
+                    except OSError as e:
+                        STATE['errors'].append(f'{os.path.basename(path)}: {e}')
+                    STATE['done'] += 1
+                    continue
                 to = os.path.join(base, TRASH_DIR, day, rel)
                 try:
                     os.makedirs(os.path.dirname(to), exist_ok=True)
@@ -236,6 +277,7 @@ def _run(lib, jobs, dests, exclude_dirs, mirror, others, on_done):
                         to = f'{b} ({int(time.time())}){e}'
                     os.replace(path, to)
                     removed += 1
+                    _prune(top, path)
                 except OSError as e:
                     STATE['errors'].append(f'{os.path.basename(path)}: {e}')
                 STATE['done'] += 1
@@ -263,10 +305,10 @@ def _run(lib, jobs, dests, exclude_dirs, mirror, others, on_done):
         with open(os.path.join(dd, 'backup.json'), 'w', encoding='utf-8') as f:
             json.dump({'at': time.time(), 'roots': {n: r for n, r, _ in done}, 'extra': [n for n, _, x in done if x], 'dests': dests},
                       f, ensure_ascii=False, indent=1)
-        res = {'at': time.time(), 'dest': dest, 'copied': len(p['copy']) - len(STATE['errors']), 'new': p['new'],
-               'changed': p['changed'], 'removed': removed, 'bytes': p['bytes'], 'errors': len(STATE['errors']), 'auto': STATE['auto']}
+        res = {'at': time.time(), 'dest': dest, 'copied': len(p['copy']) - copy_err, 'new': p['new'],
+               'changed': p['changed'], 'removed': removed, 'removed_mode': removed_mode, 'bytes': p['bytes'], 'errors': len(STATE['errors']), 'auto': STATE['auto']}
         STATE['result'] = res
-        c = {**DEFAULT, **(lib.get_setting('backup') or {})}
+        c = dict(lib.get_setting('backup') or {})   # 前回の結果だけ書き足す（ほかの設定はそのまま）
         c['last'] = res
         lib.set_setting('backup', c)
     except Cancelled:

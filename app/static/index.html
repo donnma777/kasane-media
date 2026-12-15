@@ -152,8 +152,18 @@
     <div id="bkExtra" class="bk-list"></div>
     <div class="row"><button id="bkAddExtra">＋ ほかのフォルダを足す</button><input id="bkExtraPath" placeholder="または場所を入れる（C:\Users\…\Documents）" hidden style="flex:1;min-width:240px"><button id="bkExtraAdd" hidden>足す</button></div>
     <p class="muted small">中のファイルは種類に関係なく全部「その他のコピー先」へコピーします。</p>
-    <label class="chk"><input type="checkbox" id="bkMirror"> 元で消したファイルは、コピー先からも消す（すぐは消さず、コピー先の「_消したもの」フォルダへ移す）</label>
-    <label class="chk"><input type="checkbox" id="bkAuto"> コピー先がつながっていれば、1 日 1 回 自動でバックアップする（Kasane を開いているあいだ）</label>
+    <div class="row"><span>元で消したファイル</span><select id="bkRemoved">
+      <option value="keep">コピー先に残す</option>
+      <option value="trash">コピー先の「_消したもの」フォルダへ移す</option>
+      <option value="delete">コピー先からも消す</option></select></div>
+    <p class="muted small" id="bkRemovedNote"></p>
+    <div class="row"><span>自動でバックアップ</span><select id="bkWhen">
+      <option value="off">しない（「今すぐバックアップ」を押したときだけ）</option>
+      <option value="daily">1 日 1 回</option>
+      <option value="time">毎日、決めた時刻に</option>
+      <option value="change">変わったらすぐ</option></select>
+      <input type="time" id="bkAt" step="60" hidden></div>
+    <p class="muted small" id="bkWhenNote"></p>
     <div class="row"><button id="bkRun" class="primary">今すぐバックアップ</button><button id="bkCancel" hidden>やめる</button><span class="muted" id="bkText"></span></div>
     <progress id="bkBar" max="1" value="0" hidden style="width:100%"></progress>
     <p class="muted small" id="bkLast"></p>

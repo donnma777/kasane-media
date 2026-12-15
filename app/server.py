@@ -172,7 +172,7 @@ def is_priv(m, fs=None):
 def priv_hide(reason=''):
     if PRIV['shown']:
         PRIV['shown'] = False
-        lib.bump()
+        lib.bump(data=False)
         try:
             CAST.on_hide()   # テレビに隠すフォルダのものを出していたら消す
         except Exception as e:
@@ -286,7 +286,20 @@ def cap_of(m):
 
 # ---------- バックアップ（別のフォルダへ丸ごとコピー） ----------
 def backup_conf():
-    return {**backup.DEFAULT, **(lib.get_setting('backup') or {})}
+    raw = lib.get_setting('backup') or {}
+    c = {**backup.DEFAULT, **raw}
+    # 前の設定（auto：1 日 1 回・mirror：「_消したもの」へ）から引き継ぐ
+    if 'when' not in raw:
+        c['when'] = 'daily' if raw.get('auto') else 'off'
+    if 'removed' not in raw:
+        c['removed'] = 'trash' if raw.get('mirror') else 'keep'
+    c.pop('auto', None)
+    c.pop('mirror', None)
+    return c
+
+
+BK_WHEN = ('off', 'daily', 'time', 'change')
+BK_CHG = {'ver': None, 'at': 0.0}   # 「変わったらすぐ」：最後に見た lib.changes と、変わった時刻（0＝変わっていない）
 
 
 def _nc(p):
@@ -342,7 +355,7 @@ def backup_start(auto=False):
         raise ValueError('バックアップするフォルダを 1 つ以上選んでください')
     # 外したフォルダは、コピー先での名前がずれないよう、全部のフォルダを渡したうえで「入れない」にする
     ex += [r for r, _, x in jobs if not x and _nc(r) in skip]
-    return backup.start(lib, jobs, backup_dests(c), ex, c['mirror'], DATA, others=c['others'], auto=auto)
+    return backup.start(lib, jobs, backup_dests(c), ex, c['removed'], DATA, others=c['others'], auto=auto)
 
 
 def backup_set_dest(c, key, val):
@@ -375,20 +388,50 @@ def backup_add_extra(c, val):
     c['extra'] = list(c.get('extra') or []) + [d]
 
 
+def backup_due(c, now=None):
+    """いま自動で始めるか（off・daily＝前から 20 時間・time＝毎日決めた時刻を過ぎて、その時刻からまだしていない・change＝変わって少したった）"""
+    now = time.time() if now is None else now
+    last = (c['last'] or {}).get('at') or 0
+    w = c['when']
+    if w == 'daily':
+        return now - last > 20 * 3600
+    if w == 'time':
+        try:
+            hh, mm = (int(x) for x in str(c['at']).split(':'))
+        except ValueError:
+            hh, mm = 3, 0
+        t = time.localtime(now)
+        target = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, hh, mm, 0, 0, 0, -1))
+        if target > now:
+            target -= 86400   # まだ今日の時刻になっていなければ、きのうの分
+        return last < target
+    if w == 'change':
+        if not last:
+            return True
+        return bool(BK_CHG['at']) and now - BK_CHG['at'] >= int(os.environ.get('KASANE_BACKUP_QUIET', '90'))
+    return False
+
+
 def backup_auto_loop():
-    """自動のバックアップ：コピー先がつながっていて、前から 20 時間たっていれば（取り込み・バックアップ中は待つ）"""
+    """自動のバックアップ：コピー先がつながっていて、決めたときになったら（取り込み・読み込み・バックアップ中は待つ）"""
     time.sleep(int(os.environ.get('KASANE_BACKUP_FIRST', '120')))
     while True:
         try:
             c = backup_conf()
-            last = (c['last'] or {}).get('at') or 0
-            if c['auto'] and backup_dest_ok(c) and time.time() - last > 20 * 3600 \
-                    and not backup.STATE['running'] and not importer.STATE['running'] and lib.folders():
+            v = lib.changes   # 見せ方だけの変わり（隠すフォルダを見せる・隠す）は数えない
+            if BK_CHG['ver'] is None:
+                BK_CHG['ver'] = v
+            elif v != BK_CHG['ver']:   # 写真・動画が増えた・消えた、★・アルバムなどが変わった
+                BK_CHG['ver'] = v
+                BK_CHG['at'] = time.time()
+            if c['when'] != 'off' and backup_dest_ok(c) and backup_due(c) \
+                    and not backup.STATE['running'] and not importer.STATE['running'] and not media.STATE['running'] and lib.folders():
                 print('自動のバックアップを始めます', flush=True)
+                BK_CHG['at'] = 0.0
                 backup_start(auto=True)
         except Exception as e:
             print('自動のバックアップ:', e, flush=True)
-        time.sleep(int(os.environ.get('KASANE_BACKUP_EVERY', '600')))
+        time.sleep(int(os.environ.get('KASANE_BACKUP_EVERY', '30')))
 
 
 # ---------- デスクトップの背景（Kasane の写真で、決めた間隔ごとに替える） ----------
@@ -822,7 +865,7 @@ class Handler(BaseHTTPRequestHandler):
             if not _under(p, c['folders']):
                 c['folders'] = [f for f in c['folders'] if not _under(f, [p])] + [p]   # 中のフォルダは外側にまとめる
                 lib.set_setting('private', c)
-                lib.bump()
+                lib.bump(data=False)
                 # 前に作ったサムネイルを消す（ファイルと、画面のキャッシュ）
                 thumbs.purge(THUMBS, [m['id'] for m in lib.all() if _under(m['folder'], [p])])
                 if hooks['clear_cache']:
@@ -835,7 +878,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(403, '先に「見せる」で暗証番号を入れてください')
             c['folders'] = [f for f in c['folders'] if f != b.get('path')]
             lib.set_setting('private', c)
-            lib.bump()
+            lib.bump(data=False)
         elif a == 'show' and b.get('hello'):   # Windows Hello で確かめて見せる（だめなら画面のほうで暗証番号を聞く）
             if not c['hello']:
                 raise ApiError(400, 'Windows Hello は使わない設定です')
@@ -843,13 +886,13 @@ class Handler(BaseHTTPRequestHandler):
             if not ok:
                 raise ApiError(403, why or '確かめられませんでした')
             PRIV['shown'] = True
-            lib.bump()
+            lib.bump(data=False)
         elif a == 'show':
             if c['pin'] and not hmac.compare_digest(_pin_hash(b.get('pin') or '', c['salt']), c['pin']):
                 time.sleep(1)
                 raise ApiError(403, '暗証番号が違います')
             PRIV['shown'] = True
-            lib.bump()
+            lib.bump(data=False)
         elif a == 'hide':
             priv_hide()
         elif a == 'panic':   # あわてて隠す：隠して、最小化（スマホで開いているのも閉じる）
@@ -1228,7 +1271,7 @@ class Handler(BaseHTTPRequestHandler):
             WALL.desk_hello(str(b.get('mon') or ''), b)
             return self._json({'ok': True})
         if path == '/api/backup':
-            # 設定（dest・dest_video・dest_other・mirror・priv・auto・others・folder/on・extra_add・extra_remove）
+            # 設定（dest・dest_video・dest_other・removed・priv・when・at・others・folder/on・extra_add・extra_remove）
             # action：pick（フォルダを選ぶ。key で dest・dest_video・dest_other・extra）・start・cancel
             a = b.get('action')
             if a == 'cancel':
@@ -1255,9 +1298,26 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, str(e))
             if 'extra_remove' in b:
                 c['extra'] = [p for p in (c.get('extra') or []) if _nc(p) != _nc(str(b['extra_remove']))]
-            for k in ('mirror', 'auto', 'others'):
-                if k in b:
-                    c[k] = bool(b[k])
+            if 'others' in b:
+                c['others'] = bool(b['others'])
+            if 'mirror' in b:   # 前の形（True＝「_消したもの」へ）
+                c['removed'] = 'trash' if b['mirror'] else 'keep'
+            if 'auto' in b:     # 前の形（True＝1 日 1 回）
+                c['when'] = 'daily' if b['auto'] else 'off'
+            if 'removed' in b:
+                if b['removed'] not in ('keep', 'trash', 'delete'):
+                    raise ApiError(400, 'removed')
+                c['removed'] = b['removed']
+            if 'when' in b:
+                if b['when'] not in BK_WHEN:
+                    raise ApiError(400, 'when')
+                c['when'] = b['when']
+            if 'at' in b:
+                import re as _re
+                m = _re.fullmatch(r'(\d{1,2}):(\d{2})', str(b['at']).strip())
+                if not m or int(m[1]) > 23 or int(m[2]) > 59:
+                    raise ApiError(400, '時刻は 3:00 のように入れてください')
+                c['at'] = f'{int(m[1]):02d}:{m[2]}'
             if 'priv' in b:
                 if not PRIV['shown']:
                     raise ApiError(403, '隠すフォルダを見せているときに変えてください')

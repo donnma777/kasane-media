@@ -54,10 +54,11 @@ class Library:
             self.conn.execute('CREATE TABLE IF NOT EXISTS album_items (album INTEGER, media INTEGER, pos REAL, PRIMARY KEY (album, media))')
             self.conn.execute('CREATE TABLE IF NOT EXISTS imported (key TEXT PRIMARY KEY, dest TEXT, at REAL)')
         self.version = 0   # 変わるたびに増やす（画面が読み直すかどうか）
+        self.changes = 0   # 中身（写真・動画・★・アルバムなど）が変わった数。見せ方だけ（隠すフォルダを見せる・隠す）では増やさない
 
-    def bump(self):   # 見せるものが変わった（隠すフォルダなど）
+    def bump(self, data=True):   # 見せるものが変わった（隠すフォルダなど。data=False は見せ方だけ）
         with self.lock:
-            self.version += 1
+            self.version += 1; self.changes += int(data)
 
     # ---------- 設定 ----------
     def get_setting(self, key, default=None):
@@ -93,7 +94,7 @@ class Library:
             except Exception:
                 self.conn.execute('ROLLBACK')
                 raise
-        self.version += 1
+        self.version += 1; self.changes += 1
 
     def remove_paths(self, paths):
         with self.lock:
@@ -102,16 +103,20 @@ class Library:
                 self.conn.execute('DELETE FROM media WHERE path=?', (p,))
             self.conn.execute('DELETE FROM album_items WHERE media NOT IN (SELECT id FROM media)')
             self.conn.execute('COMMIT')
-        self.version += 1
+        self.version += 1; self.changes += 1
 
     def set_missing(self, paths):
         """見つからない（読み込むフォルダごとつながっていない）ものだけ missing=1。ほかは戻す"""
         with self.lock:
+            before = {r[0] for r in self.conn.execute('SELECT path FROM media WHERE missing=1')}
             self.conn.execute('BEGIN')
             self.conn.execute('UPDATE media SET missing=0 WHERE missing=1')
             self.conn.executemany('UPDATE media SET missing=1 WHERE path=?', [(p,) for p in paths])
             self.conn.execute('COMMIT')
+            after = {r[0] for r in self.conn.execute('SELECT path FROM media WHERE missing=1')}
         self.version += 1
+        if before != after:   # 読み込み直すたびに呼ばれるので、変わったときだけ数える
+            self.changes += 1
 
     def relocate(self, old, new, dry=False):
         """場所を付け替える：old の下にあったものを new の下に（★・ラベル・アルバムはそのまま）。
@@ -145,7 +150,7 @@ class Library:
             except Exception:
                 self.conn.execute('ROLLBACK')
                 raise
-        self.version += 1
+        self.version += 1; self.changes += 1
         return res
 
     def get(self, mid):
@@ -184,7 +189,7 @@ class Library:
             for i in ids:
                 self.conn.execute(f'UPDATE media SET {", ".join(f"{k}=?" for k in allowed)} WHERE id=?', [*allowed.values(), int(i)])
             self.conn.execute('COMMIT')
-        self.version += 1
+        self.version += 1; self.changes += 1
 
     def edit_labels(self, ids, add=(), remove=(), rename=None):
         changed = []
@@ -209,7 +214,7 @@ class Library:
                 self.conn.execute('ROLLBACK')
                 raise
         if changed:
-            self.version += 1
+            self.version += 1; self.changes += 1
         return changed
 
     def ids_with_label(self, name):
@@ -236,7 +241,7 @@ class Library:
     def album_create(self, name):
         with self.lock:
             cur = self.conn.execute('INSERT INTO albums (name, created) VALUES (?, ?)', (name, time.time()))
-        self.version += 1
+        self.version += 1; self.changes += 1
         return cur.lastrowid
 
     def album_update(self, aid, name=None, cover=None):
@@ -245,13 +250,13 @@ class Library:
                 self.conn.execute('UPDATE albums SET name=? WHERE id=?', (name, int(aid)))
             if cover is not None:
                 self.conn.execute('UPDATE albums SET cover=? WHERE id=?', (int(cover) or None, int(aid)))
-        self.version += 1
+        self.version += 1; self.changes += 1
 
     def album_delete(self, aid):
         with self.lock:
             self.conn.execute('DELETE FROM album_items WHERE album=?', (int(aid),))
             self.conn.execute('DELETE FROM albums WHERE id=?', (int(aid),))
-        self.version += 1
+        self.version += 1; self.changes += 1
 
     def album_add(self, aid, ids):
         """後ろに足す（もう入っているものはそのまま）。足した数を返す"""
@@ -263,7 +268,7 @@ class Library:
                 pos += 1
                 n += self.conn.execute('INSERT OR IGNORE INTO album_items VALUES (?, ?, ?)', (int(aid), int(i), pos)).rowcount
             self.conn.execute('COMMIT')
-        self.version += 1
+        self.version += 1; self.changes += 1
         return n
 
     def album_remove(self, aid, ids):
@@ -272,7 +277,7 @@ class Library:
             for i in ids:
                 self.conn.execute('DELETE FROM album_items WHERE album=? AND media=?', (int(aid), int(i)))
             self.conn.execute('COMMIT')
-        self.version += 1
+        self.version += 1; self.changes += 1
 
     def album_order(self, aid, ids):
         """並べ替え：ids の順にする（ids にないものは後ろに今の順で）"""
@@ -284,7 +289,7 @@ class Library:
             for n, i in enumerate(want + rest):
                 self.conn.execute('UPDATE album_items SET pos=? WHERE album=? AND media=?', (n + 1, int(aid), i))
             self.conn.execute('COMMIT')
-        self.version += 1
+        self.version += 1; self.changes += 1
 
     # ---------- 取り込みの記録（一度取り込んだものは飛ばす） ----------
     def was_imported(self, key):
