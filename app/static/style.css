@@ -173,6 +173,9 @@ button.tiny { padding: 1px 6px; font-size: 12px; }
 .mono { font-family: Consolas, monospace; font-size: 12px; word-break: break-all; }
 .grow { flex: 1; }
 .err-text { color: var(--danger); font-size: 12px; }
+.ok-text { color: #3fb950; font-size: 12px; }
+#mcpHttp .row > span:first-child { min-width: 5em; color: var(--muted); }
+#mcpHttp code { background: var(--bg3); padding: 3px 8px; border-radius: 6px; font-size: 12px; overflow-wrap: anywhere; }
 .chk { display: flex; align-items: center; gap: 6px; margin: 6px 0; cursor: pointer; }
 .row .chk { margin: 0 8px 0 0; }
 .dlg input[type=checkbox], .dlg input[type=radio] { width: auto; margin: 0; accent-color: var(--accent); }

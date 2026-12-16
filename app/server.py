@@ -1124,6 +1124,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({**videocut.STATE, 'available': videocut.available()})
         if path == '/api/proposals':
             return self._json({'proposals': [p for p in PROPOSALS if p['status'] == 'pending']})
+        if path == '/api/mcp/http':
+            return self._json(MCP_HTTP.status())
         if path == '/api/mcp':
             import mcp_setup
             return self._json({**mcp_setup.status(), 'images': bool((lib.get_setting('agent') or {}).get('images'))})
@@ -1368,6 +1370,9 @@ class Handler(BaseHTTPRequestHandler):
                 c['images'] = bool(b['images'])
             lib.set_setting('agent', c)
             return self._json({'images': bool(c.get('images'))})
+        if path == '/api/mcp/http':
+            # 設定の「ほかの AI から使う（HTTP）」：開く・閉じる・場所を変える・トークンを作り直す
+            return self._json(MCP_HTTP.set(b))
         if path == '/api/mcp/register':
             import mcp_setup
             try:
@@ -1745,6 +1750,8 @@ class LanView:
             p = int(body['port'])
             if not 1024 <= p <= 65535 or p == PORT:
                 raise ApiError(400, f'ポートは 1024〜65535（Kasane の {PORT} 以外）')
+            if p == int(MCP_HTTP.conf()['port']):
+                raise ApiError(400, 'そのポートは「ほかの AI から使う（HTTP）」で使っています')
             c['port'] = p
         if body.get('new_token') or not c['token']:
             c['token'] = secrets.token_urlsafe(18)   # 作り直すと前の QR コードは使えなくなる
@@ -1838,6 +1845,120 @@ class LanView:
 
 
 LAN = LanView()
+
+
+class McpHttp:
+    """ほかの AI（Muse など、https の URL でつなぐもの）から使う MCP の HTTP の入口（mcp_server.py --http）を、アプリから動かす。
+    設定は lib の mcp_http：{on, host, port, token}。トークンはいつも必須（Tailscale Serve などの中継を通すと、
+    外からの接続も 127.0.0.1 からに見えるため）。アプリが終われば一緒に終わる（KASANE_PARENT_PID で親を見張る）"""
+    PORT = 8787
+
+    def __init__(self):
+        self.proc = None
+        self.error = ''
+        self.lock = threading.Lock()
+
+    @property
+    def log(self):
+        return os.path.join(DATA, 'mcp_http.log')
+
+    def conf(self):
+        c = {'on': False, 'host': '127.0.0.1', 'port': self.PORT, 'token': '', **(lib.get_setting('mcp_http') or {})}
+        if not c['token']:
+            c['token'] = secrets.token_urlsafe(32)
+            lib.set_setting('mcp_http', c)
+        return c
+
+    @staticmethod
+    def addresses():
+        """待てる場所：この PC だけ＋Tailscale の IP（100.64.0.0/10）。家のネット・0.0.0.0 は出さない"""
+        ts = [a for a in LanView.addresses() if a['label'].startswith('Tailscale')]
+        return [{'host': '127.0.0.1', 'label': 'この PC だけ（127.0.0.1）'}] + ts
+
+    def running(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def status(self):
+        c = self.conf()
+        return {**c, 'running': self.running(), 'error': self.error, 'addresses': self.addresses(),
+                'url': f'http://{c["host"]}:{c["port"]}/mcp'}
+
+    def set(self, body):
+        c = self.conf()
+        if 'host' in body:
+            h = str(body['host'])
+            if h not in [a['host'] for a in self.addresses()]:
+                raise ApiError(400, 'その場所では待てません')
+            c['host'] = h
+        if 'port' in body:
+            try:
+                p = int(body['port'])
+            except (TypeError, ValueError):
+                raise ApiError(400, 'ポートは数字で入れてください')
+            if not 1024 <= p <= 65535 or p in (PORT, int(LAN.conf()['port'])):
+                raise ApiError(400, f'ポートは 1024〜65535（Kasane の {PORT}・スマホで見るのポート以外）')
+            c['port'] = p
+        if body.get('new_token'):
+            c['token'] = secrets.token_urlsafe(32)
+        if 'on' in body:
+            c['on'] = body['on'] is True
+        lib.set_setting('mcp_http', c)
+        if c['on']:
+            self.start()   # 場所・トークンが変わったときも開き直す
+        else:
+            self.stop()
+            self.error = ''
+        return self.status()
+
+    def stop(self):
+        with self.lock:
+            p, self.proc = self.proc, None
+        if p and p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(5)
+            except Exception:
+                p.kill()
+
+    def start(self):
+        self.stop()
+        c = self.conf()
+        self.error = ''
+        if c['host'] not in [a['host'] for a in self.addresses()]:
+            self.error = f'{c["host"]} がこの PC に見つかりません（Tailscale がつながっていないかも）'
+            return False
+        env = {**os.environ, 'KASANE_HTTP_HOST': c['host'], 'KASANE_HTTP_TOKEN': c['token'],
+               'KASANE_URL': f'http://{HOST}:{PORT}', 'KASANE_PARENT_PID': str(os.getpid())}
+        log = open(self.log, 'w', encoding='utf-8')
+        try:
+            p = subprocess.Popen([sys.executable, os.path.join(BASE, 'mcp_server.py'), '--http', str(int(c['port']))],
+                                 env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=BASE,
+                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        finally:
+            log.close()
+        try:
+            p.wait(1.2)   # すぐ終わったら失敗（ポートが使われているなど）
+        except subprocess.TimeoutExpired:
+            with self.lock:
+                self.proc = p
+            return True
+        try:
+            with open(self.log, encoding='utf-8') as f:
+                lines = [ln.strip() for ln in f if ln.strip()]
+        except OSError:
+            lines = []
+        msg = lines[-1] if lines else ''
+        if 'WinError 10048' in msg or 'Address already in use' in msg:
+            msg = f'ポート {c["port"]} はほかのソフトが使っています。別の番号にしてください'
+        self.error = msg or '起動できませんでした'
+        return False
+
+    def autostart(self):
+        if self.conf()['on']:
+            threading.Thread(target=self.start, daemon=True).start()
+
+
+MCP_HTTP = McpHttp()
 
 
 class MobileHandler(Handler):
@@ -2430,12 +2551,14 @@ def create_server():
         start_scan()
     start_watch()
     LAN.start()   # 設定で「スマホで見る」をオンにしていれば
+    MCP_HTTP.autostart()   # 設定で「ほかの AI から使う（HTTP）」をオンにしていれば
     wc = WALL.conf()
     if wc['on'] or wc['accent_saved']:
         WALL.start()   # デスクトップの背景を替える（タスクバーの色を戻し忘れていれば戻す）
     threading.Thread(target=backup_auto_loop, daemon=True, name='backup-auto').start()
     import atexit
     atexit.register(WALL.shutdown)
+    atexit.register(MCP_HTTP.stop)
     atexit.register(CAST.disconnect)   # テレビのプレイヤーも閉じる   # アイコンの後ろの窓を止める
     return server
 

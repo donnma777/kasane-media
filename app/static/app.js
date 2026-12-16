@@ -1301,6 +1301,7 @@ async function drawSettings() {
   drawLan(await api('/api/lan'));
   drawPriv();
   drawMcp();
+  drawMcpHttp();
   drawFreg();
   drawObs();
   drawTools();
@@ -1715,9 +1716,68 @@ async function drawMcp() {
   const row = (k, label, x) => `<div class="row"><span>${label}</span><span class="muted">${x.registered ? 'つないであります' : x.found === false ? '見つかりません' : 'まだつないでいません'}</span><span class="sp"></span>
     <button data-mcp="${k}" data-on="${x.registered ? 0 : 1}"${x.found === false && !x.registered ? ' disabled' : ''}>${x.registered ? '外す' : 'つなぐ'}</button></div>`;
   $('#mcpBox').innerHTML = row('desktop', 'Claude Desktop', st.desktop) + row('code', 'Claude Code', st.code)
-    + `<label class="chk"><input type="checkbox" id="mcpImg"${st.images ? ' checked' : ''}> Claude に写真を見せる（小さいサムネイル。オフのときは名前・日付・ラベルなどの情報だけ）</label>
+    + `<label class="chk"><input type="checkbox" id="mcpImg"${st.images ? ' checked' : ''}> AI に写真を見せる（Claude・下の HTTP でつないだ AI。小さいサムネイル。オフのときは名前・日付・ラベルなどの情報だけ）</label>
     <p class="muted small">Claude Desktop はつないだあと開き直すと使えます。</p>`;
   $('#mcpImg').onchange = e => api('/api/agent/settings', { images: e.target.checked }).catch(er => toast(er.message, true));
+}
+// ほかの AI から使う HTTP の入口（mcp_server.py --http をアプリが動かす。トークンはいつも必須）
+function mcpHttpPrompt(st) {   // 相手の AI に貼る文章。トークンは入れない（チャットに残るため）
+  const local = st.host === '127.0.0.1';
+  return `写真・動画の整理アプリ Kasane の MCP サーバーにつないで、使えるようにしてください。
+
+■ つなぎ先
+- 方式: MCP の Streamable HTTP（JSON-RPC 2.0 を POST、返事はいつも JSON。SSE の GET はなし）
+- URL: ${st.url}
+- 認証: HTTP ヘッダー「Authorization: Bearer <トークン>」を毎回付ける。トークンはこのチャットには書きません。設定画面のトークン・シークレットの欄に私が自分で入れるので、入れる場所を教えてください
+${local ? '- この URL は同じ PC の中からしかつながりません。Tailscale Serve などの https の中継を使うときは、URL をその https の URL（最後は /mcp）に読み替えてください'
+    : '- この URL は Tailscale の中だけで届きます。こちらの PC とあなたの動いている PC が、同じ Tailscale のネットワークにつながっている必要があります'}
+
+■ やってほしいこと
+1. あなたの MCP（リモート MCP・カスタムコネクタ）の設定に、名前「kasane」で上のつなぎ先を登録してください。
+   自分で設定を変えられない場合は、私がどこに何を入れればよいかを、画面の場所つきで短く教えてください。
+2. つながったら tools/list で道具の一覧を確かめ、overview を呼んで結果を見せてください。
+3. つながらないときは、URL の最後が /mcp か、401 ならトークンの写し間違い、接続できないなら Kasane が開いているか・設定の「始める」が押されているかを確かめてください。
+
+■ 使うときの決まり
+- ラベル・★・アルバムは直接変えられません。propose_changes で「変更案」を出すと、私がアプリの画面で見て承認したものだけ反映されます。
+- ファイルの削除・移動・書き換えはできませんし、しないでください。
+- トークンは、ほかの場所に書き写したり、人に見せたりしないでください。`;
+}
+async function drawMcpHttp(st = null) {
+  const box = $('#mcpHttp');
+  if (!st) { try { st = await api('/api/mcp/http'); } catch (e) { box.innerHTML = `<p class="err-text">${esc(e.message)}</p>`; return; } }
+  const ts = st.addresses.filter(a => a.host !== '127.0.0.1');
+  const state = st.running ? '<span class="ok-text">● 待っています</span>'
+    : st.on && st.error ? `<span class="err-text">${esc(st.error)}</span>` : '<span class="muted">止まっています</span>';
+  box.innerHTML = `<div class="row"><span>HTTP の入口</span>${state}<span class="sp"></span>
+      <button class="${st.on ? 'ghost' : 'primary'}" data-h="toggle">${st.on ? '止める' : '始める'}</button></div>
+    <div class="row"><span>どこから</span><select data-h="host">${st.addresses.map(a =>
+      `<option value="${esc(a.host)}"${a.host === st.host ? ' selected' : ''}>${esc(a.label)}</option>`).join('')}</select>
+      <span>ポート</span><input data-h="port" type="number" min="1024" max="65535" value="${st.port}" style="width:90px;flex:none"></div>
+    ${ts.length ? '' : '<p class="muted small">Tailscale の IP が見つかりません（Tailscale Serve を使うときは「この PC だけ」のままで大丈夫です）。</p>'}
+    <div class="row"><span>URL</span><code data-h="url">${esc(st.url)}</code><button class="ghost" data-h="copyurl">コピー</button></div>
+    <div class="row"><span>トークン</span><code data-h="tok">${'•'.repeat(24)}</code><button class="ghost" data-h="show">表示</button><button class="ghost" data-h="copytok">コピー</button><button class="ghost" data-h="renew" title="前のトークンは使えなくなります">作り直す</button></div>
+    <p class="muted small">相手の AI の設定で、ヘッダーに <code>Authorization: Bearer &lt;トークン&gt;</code> として入れます。チャットには貼らず、設定画面の欄に入れてください。ほかの人に見せないでください。</p>
+    <div class="row"><button class="ghost" data-h="prompt">相手の AI に貼るプロンプトをコピー</button><span class="muted small">トークンは入っていません</span></div>`;
+  const send = async (body, msg) => {
+    box.querySelectorAll('button,select,input').forEach(x => x.disabled = true);
+    try { const r = await api('/api/mcp/http', body); drawMcpHttp(r); if (r.on && r.error) toast(r.error, true); else if (msg) toast(msg); }
+    catch (er) { toast(er.message, true); drawMcpHttp(); }
+  };
+  box.onclick = async e => {
+    const b = e.target.closest('[data-h]'); if (!b) return;
+    const h = b.dataset.h;
+    if (h === 'toggle') send({ on: !st.on }, st.on ? '止めました' : null);
+    if (h === 'copyurl') { if (await copyText(st.url)) toast('URL をコピーしました'); else toast('コピーできませんでした', true); }
+    if (h === 'copytok') { if (await copyText(st.token)) toast('トークンをコピーしました'); else toast('コピーできませんでした', true); }
+    if (h === 'prompt') { if (await copyText(mcpHttpPrompt(st))) toast('プロンプトをコピーしました'); else toast('コピーできませんでした', true); }
+    if (h === 'show') { const t = box.querySelector('[data-h="tok"]'); const shown = b.textContent === '隠す'; t.textContent = shown ? '•'.repeat(24) : st.token; b.textContent = shown ? '表示' : '隠す'; }
+    if (h === 'renew' && await ask('トークンを作り直しますか？\n相手の AI の設定も新しいトークンに直す必要があります。', '作り直す')) send({ new_token: true }, '作り直しました。相手の AI の設定も直してください');
+  };
+  box.onchange = e => {
+    if (e.target.dataset.h === 'host') send({ host: e.target.value });
+    if (e.target.dataset.h === 'port') send({ port: e.target.value });
+  };
 }
 $('#mcpBox').addEventListener('click', async e => {
   const b = e.target.closest('[data-mcp]'); if (!b) return;

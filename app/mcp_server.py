@@ -2,11 +2,12 @@
 標準ライブラリだけで MCP（stdio・JSON-RPC 2.0、1 行 1 メッセージ）を話し、動いているアプリ（127.0.0.1:8785）の API を呼ぶ。
 
 - 見せるのは、非表示にしたもの・隠すフォルダの中のものを除いた分だけ（アプリで見せているときも除く）
-- 写真そのもの（サムネイル）は、設定で「Claude に写真を見せる」をオンにしたときだけ
+- 写真そのもの（サムネイル）は、設定で「AI に写真を見せる」をオンにしたときだけ
 - AI は直接書き換えない：propose_changes は「変更案」をアプリへ届けるだけで、ユーザーが画面で承認したものだけが反映される
 - ファイルの削除・移動・書き換えの道具は出さない
 
 つなぎ方：Kasane の 設定 →「Claude から操作」で登録できる（Claude Desktop・Claude Code）。
+--http <ポート> で Streamable HTTP（Muse など https の URL でつなぐ AI 向け。トークン必須）。アプリの設定から動かせる。
 """
 import base64
 import json
@@ -203,5 +204,165 @@ def run_stdio():
         out.flush()
 
 
+
+# ---------- MCP（Streamable HTTP、POST /mcp だけ） ----------
+# 返事はいつも application/json（サーバーから流すお知らせはないので、SSE の GET は 405）。
+# Muse など、https の URL でつなぐ AI から使うため（Tailscale Serve などの中継を前に置く）。
+# トークンはいつも必須：中継を通すと外からの接続も 127.0.0.1 からに見えるので、場所では見分けない。
+#   KASANE_HTTP_HOST   待つ IP（既定 127.0.0.1。Tailscale の IP も可）
+#   KASANE_HTTP_TOKEN  「Authorization: Bearer <トークン>」が合うときだけ受け付ける（ないと起動しない）
+
+MAX_BODY = 4 * 1024 * 1024
+LOOPBACK = {'127.0.0.1', 'localhost', '::1', '[::1]'}
+
+
+def _host_only(h):
+    h = (h or '').strip().lower()
+    if h.startswith('['):
+        return h[:h.find(']') + 1]
+    return h.rsplit(':', 1)[0] if h.count(':') == 1 else h
+
+
+def make_http_handler(token):
+    import hmac
+    from http.server import BaseHTTPRequestHandler
+    from urllib.parse import urlparse
+    if not token:
+        raise ValueError('トークンがありません')
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = 'kasane-mcp'
+        sys_version = ''
+        protocol_version = 'HTTP/1.1'
+
+        def log_message(self, fmt, *args):   # トークンなどは出さない
+            sys.stderr.write(f'{self.client_address[0]} {self.command} {self.path.split("?")[0]} {args[1] if len(args) > 1 else ""}\n')
+
+        def _send(self, code, body=None, headers=None):
+            data = b'' if body is None else json.dumps(body, ensure_ascii=False).encode('utf-8')
+            self.send_response(code)
+            if body is not None:
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _error(self, code, message, headers=None):
+            self._send(code, {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32000, 'message': message}}, headers)
+
+        def _check(self):
+            """パス・Origin（DNS リバインディング対策）・トークン。だめなら返事を送って False"""
+            if urlparse(self.path).path.rstrip('/') != '/mcp':
+                self._error(404, 'Not Found（エンドポイントは /mcp）')
+                return False
+            origin = self.headers.get('Origin')
+            if origin and origin != 'null':
+                oh = _host_only(urlparse(origin).netloc)
+                if oh not in LOOPBACK and oh != _host_only(self.headers.get('Host')):
+                    self._error(403, 'Forbidden origin')
+                    return False
+            got = self.headers.get('Authorization') or ''
+            ok = got[:7].lower() == 'bearer ' and hmac.compare_digest(got[7:].strip().encode('utf-8'), token.encode('utf-8'))
+            if not ok:
+                self._error(401, 'Unauthorized', {'WWW-Authenticate': 'Bearer'})
+                return False
+            return True
+
+        def do_POST(self):
+            if not self._check():
+                return
+            try:
+                n = int(self.headers.get('Content-Length') or 0)
+            except ValueError:
+                n = -1
+            if n < 0 or n > MAX_BODY:
+                self.close_connection = True
+                return self._error(413 if n > MAX_BODY else 400, 'Content-Length がおかしいです')
+            try:
+                msg = json.loads(self.rfile.read(n).decode('utf-8'))
+            except (ValueError, UnicodeDecodeError):
+                return self._send(400, {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32700, 'message': 'Parse error'}})
+            if isinstance(msg, list):   # まとめて送られたとき（古い版の書き方）
+                if not msg:
+                    return self._send(400, {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32600, 'message': 'Invalid Request'}})
+                replies = [r for r in (respond(m) for m in msg[:100]) if r is not None]
+                return self._send(200, replies) if replies else self._send(202)
+            reply = respond(msg)
+            if reply is None:            # お知らせ・返事だけ → 202（中身なし）
+                return self._send(202)
+            self._send(200, reply)
+
+        def do_GET(self):
+            if self._check():
+                self._send(405, None, {'Allow': 'POST'})
+
+        def do_DELETE(self):
+            if self._check():
+                self._send(405, None, {'Allow': 'POST'})
+
+    return Handler
+
+
+def watch_parent(httpd):
+    """アプリから起動されたとき（KASANE_PARENT_PID）：アプリが終わったら一緒に終わる"""
+    pid = int(os.environ.get('KASANE_PARENT_PID') or 0)
+    if not pid or os.name != 'nt':
+        return
+    import ctypes
+    import threading
+    k32 = ctypes.windll.kernel32
+    k32.OpenProcess.restype = ctypes.c_void_p
+    h = k32.OpenProcess(0x00100000, False, pid)   # SYNCHRONIZE
+    if not h:
+        return
+
+    def wait():
+        k32.WaitForSingleObject(ctypes.c_void_p(h), 0xFFFFFFFF)
+        os._exit(0)
+    threading.Thread(target=wait, daemon=True).start()
+
+
+def run_http(port):
+    from http.server import ThreadingHTTPServer
+    host = os.environ.get('KASANE_HTTP_HOST', '127.0.0.1').strip() or '127.0.0.1'
+    token = os.environ.get('KASANE_HTTP_TOKEN', '').strip()
+    if len(token) < 16:
+        sys.exit('KASANE_HTTP_TOKEN（16 文字以上）を決めてください。トークンなしでは待ちません')
+
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = False   # ほかのソフトが使っているポートに重ねない
+
+    httpd = Server((host, port), make_http_handler(token))
+    watch_parent(httpd)
+    sys.stderr.write(f'MCP (HTTP) を http://{host}:{port}/mcp で待っています（認証: Bearer トークン）\n')
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if '--http' in argv:
+        i = argv.index('--http')
+        port = 8787
+        if i + 1 < len(argv) and not argv[i + 1].startswith('-'):
+            try:
+                port = int(argv[i + 1])
+            except ValueError:
+                sys.exit('使い方: python mcp_server.py --http <ポート>')
+        if not 1 <= port <= 65535:
+            sys.exit('ポートは 1〜65535')
+        run_http(port)
+    else:
+        run_stdio()
+
+
 if __name__ == '__main__':
-    run_stdio()
+    main()
