@@ -2,13 +2,13 @@
 
 思い出を重ねていく — 写真・動画を、この PC の中だけで整理する Windows のアプリです。
 
-> **β 版（試験中）です。** 作った人もまだ使い込んでいないので、思わぬ動きがあるかもしれません。大事な写真・動画は別にバックアップしておいてください（Kasane はファイルを書き換えず、消すときも Windows のごみ箱へ移すだけです）。おかしなところは [Issues](https://github.com/donnma777/kasane-media/issues) へ。
+> Kasane は写真・動画のファイルを書き換えません（消すときも Windows のごみ箱へ）。大事な写真・動画は、設定の「バックアップ」なども使って別の場所にも残しておくと安心です。おかしなところは [Issues](https://github.com/donnma777/kasane-media/issues) へ。
 
 ## 入れ方
 
 | 手順 | すること |
 |---|---|
-| 1 | **[Kasane-win64.zip をダウンロード](https://github.com/donnma777/kasane-media/releases/download/v0.5.1/Kasane-win64.zip)**（[ほかの版は Releases](https://github.com/donnma777/kasane-media/releases)） |
+| 1 | **[Kasane-win64.zip をダウンロード](https://github.com/donnma777/kasane-media/releases/download/v0.6.0/Kasane-win64.zip)**（[ほかの版は Releases](https://github.com/donnma777/kasane-media/releases)） |
 | 2 | 落とした ZIP を右クリック →「すべて展開」で、好きな場所（ドキュメントなど）に展開する |
 | 3 | 展開したフォルダの中の `Kasane` フォルダを開いて、`Kasane.exe` をダブルクリック（初めて開くと、スタートメニューとデスクトップに「Kasane」ができる） |
 | 4 | 「フォルダを選ぶ」で、写真・動画の入っているフォルダを選ぶ |
